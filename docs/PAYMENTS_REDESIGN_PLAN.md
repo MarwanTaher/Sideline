@@ -1,10 +1,10 @@
 # Payments redesign: one place, clear season rules, explainable balances
 
 Date: 30 November 2026.
-Status: implementation approved; workspace, financial facts, corrections,
-reconciliation and matchday/monthly workflows implemented locally, with release
-gates and guarded exceptions below. This is not authorization to deploy, migrate databases,
-activate a financial cutover, or recalculate historical bills.
+Status: implementation committed and published to `dev`; production payment
+migrations applied with explicit approval on 30 November 2026. Main integration
+is approved. Guarded exceptions and outstanding acceptance checks remain below.
+No season-rule cutover or historical repricing was activated.
 
 ## Implementation status
 
@@ -92,8 +92,30 @@ Implemented locally:
   Publication refuses past deadlines; late-start preparation suggests a fresh
   deadline instead of accidentally issuing an already-overdue bill.
 
-Stage 0's live schema inventory, opening cash checkpoint and transition policy
-are still required before release. Do not mark release verification complete:
+### Approved production migration
+
+After the implementation validation, the user explicitly approved committing all
+changes, pushing `dev`, production migration and main integration, and confirmed
+backup, write-freeze and opening-review safeguards.
+
+- Read-only inventory found production on the supported single-group schema,
+  before migration 0038. Preview already contains separate multi-group platform
+  migrations and was left untouched.
+- The user explicitly waived rehearsal instead of creating a compatible isolated
+  non-production database. No tests or fixtures ran against production.
+- Applied 0038, 0039, 0048, 0049, 0050 and 0051 together in one serializable
+  transaction with bounded lock/statement timeouts and financial-source locks.
+- Before/after fingerprints verified every original column of the relevant
+  financial, attendance, automation and contract records. Transaction assertions
+  checked backfilled dues against their source, historical credit consumption and
+  the absence of fabricated cash/correction facts.
+- Post-commit read-only checks verified season/global finance summaries and the
+  actual paginated audit query. Existing season-rule cutover dates were unchanged.
+- No opening cash entries were created: verified statement amounts must still be
+  recorded through the reviewed opening workflow before treating the new ledger
+  as reconciled bank holdings.
+
+Do not mark all release acceptance checks complete:
 
 - Stages 2-4 are locally implemented for the supported workflows above. Unknown
   historical allocations, non-PLN record corrections, unmatched-cash record
@@ -103,9 +125,11 @@ are still required before release. Do not mark release verification complete:
 - Legacy normal-match paid flags remain a labeled exception, not verified cash.
 - Consolidation does not infer a bank opening or silently deduplicate carryover:
   organizers must verify those facts against actual statements.
-- Stage 5: fictional migration/function rehearsal runs in local PGlite, but live
-  PostgreSQL concurrency, signed-in browser acceptance, accepted opening
-  reconciliation, migration approval and deployment approval remain release gates.
+- Stage 5: fictional migration/function checks passed in local PGlite and the
+  approved production migration/read checks completed. Multi-connection
+  concurrency, signed-in browser acceptance, deployment verification and recorded
+  opening-bank reconciliation remain outstanding; Preview needs a compatible
+  single-group target.
 
 Validation passed: the database-free unit gate (122 runner tests plus the custom
 unit suites), real SQL in in-memory PGlite, TypeScript and ESLint (five existing
@@ -119,9 +143,9 @@ replacement funding, accepted vendor bills/reserves, private draft history and
 player/date/pagination audit isolation. Production compilation passed with `npm run build -- --webpack`,
 pinned to a non-routable database URL. The default Turbopack build encountered
 an internal Google-font import-map error; do not describe that command as passing.
-No live database migrations/writes, deployment, commit or push are part of this
-milestone. PostgreSQL concurrency and signed-in browser acceptance remain release
-gates on an explicitly approved non-production environment.
+The subsequent approved commit/push and production migration are recorded above.
+PostgreSQL concurrency and signed-in browser acceptance still need an explicitly
+approved compatible non-production environment.
 
 ## 1. Executive recommendation
 

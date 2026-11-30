@@ -88,12 +88,23 @@ Numbers 0040-0047 are reserved for the separate platform branch, not missing
 dependencies. These migrations target the single-group schema, not the unfinished
 multi-group schema.
 
-These payment migrations have **not been applied as part of this implementation**.
-Before deployment, obtain explicit database/deployment approval, verify the target
+These payment migrations were **applied to production on 30 November 2026** in
+one atomic transaction after explicit approval and confirmation of backup,
+write-freeze and opening-review safeguards. Original source-record fingerprints
+were unchanged, and the deployed finance/audit SQL reads were verified. No opening
+cash was invented and no season's new-rules date was activated.
+
+The existing Preview database has the separate multi-group platform schema and
+was **not migrated**. The user explicitly waived a separate rehearsal; no
+production test fixtures were used. This single-group release needs a compatible
+database for Preview deployment. Signed-in acceptance and multi-connection
+concurrency testing remain unverified.
+
+Before applying to another environment, obtain explicit approval, verify the target
 schema and existing migration state, reconcile historical bills and cash, and
 agree the financial cutover. Rehearse on an explicitly approved non-production
 database with fictional or anonymized fixtures first. Freeze affected writes and
-apply each migration's breakpoint-separated statements in one atomic transaction;
+apply the pending migrations' breakpoint-separated statements in one atomic transaction;
 the existing sequential migration script does not provide that transaction.
 Do not split PostgreSQL function bodies on semicolons or rerun older migrations
 over the later corrected views/functions.
