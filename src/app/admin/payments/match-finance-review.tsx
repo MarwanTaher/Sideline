@@ -4,7 +4,7 @@ import { listMatchDues } from "@/lib/dues";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { FinanceForm } from "./finance-form";
-import { FacilityReviewForm, MatchFinanceForm, type LateCandidate } from "./match-finance-form";
+import { FacilityReviewForm, MatchFinanceForm, ScanButton, type LateCandidate } from "./match-finance-form";
 import { InboxSection } from "./inbox";
 import { Panel } from "./ui";
 
@@ -30,7 +30,8 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
     sqlClient.query(
       `SELECT pp.*,COALESCE(p.name,g.name) AS name,b.name AS beneficiary_name,gc.scan_credit_minor,
          d.amount_minor AS payable,d.status AS fee_status,
-         EXISTS(SELECT 1 FROM multisport_scans ms WHERE ms.match_id=pp.match_id AND ms.guest_id=pp.guest_id) AS guest_scanned
+         EXISTS(SELECT 1 FROM multisport_scans ms WHERE ms.match_id=pp.match_id AND ms.status='approved' AND ms.corrected_at IS NULL
+           AND ((pp.guest_id IS NOT NULL AND ms.guest_id=pp.guest_id) OR (pp.player_id IS NOT NULL AND ms.player_id=pp.player_id))) AS scanned
        FROM payment_participants pp
        LEFT JOIN players p ON p.id=pp.player_id LEFT JOIN match_guests g ON g.id=pp.guest_id
        LEFT JOIN players b ON b.id=pp.beneficiary_id
@@ -141,9 +142,15 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
                   {role !== "core" ? (
                     <span className={`font-semibold tabular-nums ${waived ? "text-neutral-400 line-through" : ""}`}>{formatMinor(amount)}</span>
                   ) : null}
-                  {p.guest_id && !p.guest_scanned ? (
-                    <MatchFinanceForm matchId={matchId} kind="guest-scan" guestId={Number(p.guest_id)} label="Scanned" />
-                  ) : null}
+                  {p.scanned ? (
+                    <Badge tone="success">Scanned</Badge>
+                  ) : (
+                    <ScanButton
+                      matchId={matchId}
+                      playerId={p.player_id ? Number(p.player_id) : undefined}
+                      guestId={p.guest_id ? Number(p.guest_id) : undefined}
+                    />
+                  )}
                   {unpaidFee ? <MatchFinanceForm matchId={matchId} kind="waive" identity={String(p.identity)} label="Waive" /> : null}
                 </li>
               );

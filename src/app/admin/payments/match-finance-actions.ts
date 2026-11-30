@@ -19,9 +19,11 @@ export async function matchFinanceAction(_previous: FinanceActionState, form: Fo
       if (form.get("reviewed") !== "on") throw new Error("Review all participants, fees and late snapshot warnings first.");
       await processPaymentBilling(matchId,true,actor);
     } else if (kind === "guest-scan") {
-      if (form.get("reviewed") !== "on") throw new Error("Confirm this guest actually scanned.");
       await sqlClient.query("SELECT sideline_report_guest_payment_scan($1,$2,$3)",
         [matchId,z.coerce.number().int().positive().parse(form.get("guestId")),actor]);
+    } else if (kind === "player-scan") {
+      await sqlClient.query("SELECT sideline_report_player_payment_scan($1,$2,$3)",
+        [matchId,z.coerce.number().int().positive().parse(form.get("playerId")),actor]);
     } else if (kind === "facility-review") {
       const raw = String(form.get("bill") ?? "");
       if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw)) throw new Error("Enter the actual vendor bill with at most two decimal places.");

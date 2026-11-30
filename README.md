@@ -83,8 +83,9 @@ multi-group platform work from the tip of `ai_dev`. Its reviewed migration order
 [0048](drizzle/0048_payment_history_guards.sql),
 [0049](drizzle/0049_payment_financial_facts.sql),
 [0050](drizzle/0050_payment_matchday_flow.sql),
-[0051](drizzle/0051_payment_corrections_and_review.sql), then
-[0052](drizzle/0052_receipt_flag_and_extension_override.sql).
+[0051](drizzle/0051_payment_corrections_and_review.sql),
+[0052](drizzle/0052_receipt_flag_and_extension_override.sql), then
+[0053](drizzle/0053_admin_scan_entry.sql).
 Numbers 0040-0047 are reserved for the separate platform branch, not missing
 dependencies. These migrations target the single-group schema, not the unfinished
 multi-group schema.

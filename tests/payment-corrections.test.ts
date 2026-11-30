@@ -237,13 +237,26 @@ test("facility review separates accepted scans and actual money, invalidates sta
         sideline_facility_basis(20),50000,'admin');`);
     assert.deepEqual((await db.query("SELECT approved_count,accepted_count,expected_minor,resolved FROM payment_facility_reviews")).rows,
       [{ approved_count: 1,accepted_count: 0,expected_minor: 50000,resolved: true }]);
-    await assert.rejects(db.exec("SELECT sideline_review_facility('bad',20,2,50000,true,'Wrong scan count',sideline_facility_basis(20),50000,'admin')"),/Accepted scans/);
+    await db.exec("SELECT sideline_review_facility('more',20,2,47000,false,'Venue took two scans',sideline_facility_basis(20),50000,'admin')");
+    assert.deepEqual((await db.query("SELECT approved_count,accepted_count,expected_minor FROM payment_facility_reviews WHERE operation_key='more'")).rows,
+      [{ approved_count: 1,accepted_count: 2,expected_minor: 47000 }]);
     await assert.rejects(db.exec("SELECT sideline_review_facility('stale',20,0,50000,true,'Stale cash amount',sideline_facility_basis(20),49000,'admin')"),/changed/);
     await db.exec(`SELECT sideline_apply_payment_correction('scan-error','credit','scan:1','fund','Scan never validated',NULL,
       sideline_payment_correction_preview('credit','scan:1'),'admin');`);
     assert.deepEqual((await db.query("SELECT amount_minor FROM payment_booking_commitments WHERE match_id=20")).rows,[{ amount_minor: 50000 }]);
-    assert.deepEqual((await db.query("SELECT basis=sideline_facility_basis(20) AS current FROM payment_facility_reviews")).rows,[{ current: false }]);
+    assert.deepEqual((await db.query("SELECT basis=sideline_facility_basis(20) AS current FROM payment_facility_reviews WHERE operation_key='review'")).rows,[{ current: false }]);
     await assert.rejects(db.exec("UPDATE multisport_scans SET corrected_at=NULL WHERE id=1"),/immutable/);
+  } finally { await db.close(); }
+});
+
+test("an admin can record a player's scan for them, which lowers the venue cost once", async () => {
+  const db = await matchdayFinanceFixture();
+  try {
+    await db.exec("SELECT sideline_report_player_payment_scan(20,1,'admin')");
+    assert.deepEqual((await db.query("SELECT player_id,status,credit_minor FROM multisport_scans")).rows,
+      [{ player_id: 1,status: "approved",credit_minor: 1500 }]);
+    assert.deepEqual((await db.query("SELECT discount_minor FROM payment_booking_commitments WHERE match_id=20")).rows,[{ discount_minor: 1500 }]);
+    await assert.rejects(db.exec("SELECT sideline_report_player_payment_scan(20,1,'admin')"),/already approved/);
   } finally { await db.close(); }
 });
 

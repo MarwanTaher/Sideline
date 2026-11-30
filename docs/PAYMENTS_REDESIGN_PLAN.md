@@ -122,6 +122,10 @@ backup, write-freeze and opening-review safeguards.
   blocked marking them paid. 0052 blocks only un-marking/deletion, and adds a
   logged admin override to book the optional extension below the player
   threshold.
+- Follow-up 0053 (approved): admins can record any player's MultiSport scan
+  themselves ("Scanned"), and the venue check accepts whatever scan count the
+  admin enters, even above the scans reported in the app. Unclaimed venue
+  discounts lower the venue cost and so stay with the group.
 
 Do not mark all release acceptance checks complete:
 

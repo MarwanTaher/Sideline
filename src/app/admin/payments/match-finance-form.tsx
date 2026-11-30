@@ -13,7 +13,28 @@ const field =
 
 export type LateCandidate = { identity: string; name: string; suggested: boolean };
 
-const SUBMIT = { issue: "Create fees", waive: "Waive fee", add: "Add player", "guest-scan": "Approve scan" } as const;
+const SUBMIT = { issue: "Create fees", waive: "Waive fee", add: "Add player" } as const;
+
+/** One-click "Scanned": records and approves this participant's MultiSport scan. */
+export function ScanButton({ matchId, playerId, guestId }: { matchId: number; playerId?: number; guestId?: number }) {
+  const [state, action, pending] = useActionState(matchFinanceAction, INITIAL);
+  const router = useRouter();
+  useEffect(() => {
+    if (state.ok) router.refresh();
+  }, [state, router]);
+  return (
+    <form action={action} className="contents">
+      <input type="hidden" name="matchId" value={matchId} />
+      <input type="hidden" name="kind" value={guestId ? "guest-scan" : "player-scan"} />
+      {guestId ? <input type="hidden" name="guestId" value={guestId} /> : null}
+      {playerId ? <input type="hidden" name="playerId" value={playerId} /> : null}
+      <Button type="submit" size="sm" variant="ghost" pending={pending} pendingLabel="…" disabled={state.ok}>
+        Scanned
+      </Button>
+      {state.message && !state.ok ? <FeedbackMessage ok={false} message={state.message} className="basis-full" /> : null}
+    </form>
+  );
+}
 
 /** A small button that opens the matching inline form; place it in a `flex-wrap` row. */
 export function MatchFinanceForm({
@@ -21,15 +42,13 @@ export function MatchFinanceForm({
   kind,
   label,
   identity,
-  guestId,
   candidates = [],
   variant = "ghost",
 }: {
   matchId: number;
-  kind: "issue" | "waive" | "add" | "guest-scan";
+  kind: "issue" | "waive" | "add";
   label: string;
   identity?: string;
-  guestId?: number;
   candidates?: LateCandidate[];
   variant?: ButtonVariant;
 }) {
@@ -55,7 +74,6 @@ export function MatchFinanceForm({
           <input type="hidden" name="matchId" value={matchId} />
           <input type="hidden" name="kind" value={kind} />
           {identity ? <input type="hidden" name="identity" value={identity} /> : null}
-          {guestId ? <input type="hidden" name="guestId" value={guestId} /> : null}
 
           {kind === "add" ? (
             <label className="block">
@@ -92,7 +110,7 @@ export function MatchFinanceForm({
           ) : (
             <label className="flex items-start gap-2 text-xs">
               <input required type="checkbox" name="reviewed" className="mt-0.5" />
-              {kind === "issue" ? "The player list above is right." : "This guest scanned their card at the venue."}
+              The player list above is right.
             </label>
           )}
           <div className="flex flex-wrap items-center gap-2">
@@ -147,8 +165,8 @@ export function FacilityReviewForm({
           <input type="hidden" name="paid" value={paid} />
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="text-xs font-medium text-neutral-500">Scans the venue accepted (of {approved})</span>
-              <input required name="accepted" type="number" min={0} max={approved} defaultValue={accepted} className={field} />
+              <span className="text-xs font-medium text-neutral-500">Scans the venue accepted (app has {approved})</span>
+              <input required name="accepted" type="number" min={0} defaultValue={accepted} className={field} />
             </label>
             <label className="block">
               <span className="text-xs font-medium text-neutral-500">Venue&apos;s final bill (PLN)</span>
