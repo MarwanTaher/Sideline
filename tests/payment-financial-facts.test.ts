@@ -45,6 +45,21 @@ test("receipts require exact whole bills and create cash only once, not from leg
   } finally { await db.close(); }
 });
 
+test("a receipt can confirm an unpaid match share, but a verified share cannot be un-marked", async () => {
+  const db = await financeFixture();
+  try {
+    await applyPaymentMigration(db,"0052_receipt_flag_and_extension_override.sql");
+    await db.exec(`INSERT INTO matches(id,played_on) VALUES(30,'2026-10-18');
+      UPDATE matches SET payments_active=1,total_payment=36 WHERE id=30;
+      INSERT INTO match_players(match_id,player_id) VALUES(30,1);
+      INSERT INTO payments(match_id,player_id,paid) VALUES(30,1,0);`);
+    await db.query("SELECT sideline_record_receipt('share',$1::jsonb,3600,'PLN','bank','fictional ref','2026-11-30 12:00Z','test-admin')",
+      [JSON.stringify([{ key: "share:30:p1",amount: 3600,currency: "PLN" }])]);
+    assert.deepEqual((await db.query("SELECT status FROM dues WHERE due_key='share:30:p1'")).rows,[{ status: "confirmed" }]);
+    await assert.rejects(db.exec("UPDATE payments SET paid=0 WHERE match_id=30"),/linked correction/);
+  } finally { await db.close(); }
+});
+
 test("partial credit refunds preserve the remainder, are idempotent and cannot silently donate", async () => {
   const db = await financeFixture();
   try {

@@ -43,9 +43,10 @@ export async function setExtendedAction(
   const matchId = Number(formData.get("matchId"));
   if (!Number.isInteger(matchId)) return { ok: false, message: "Invalid match." };
   const extended = formData.get("extended") === "true";
+  const override = formData.get("override") === "true";
 
   try {
-    await setMatchExtended(matchId, extended);
+    await setMatchExtended(matchId, extended, override);
   } catch (error) {
     await logAppError(error, "matches.extension");
     return { ok: false, message: error instanceof Error ? error.message : "Could not update the extension." };

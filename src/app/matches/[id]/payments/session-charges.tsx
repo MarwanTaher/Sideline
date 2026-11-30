@@ -63,15 +63,15 @@ export default function SessionCharges({
         <form action={extAction}>
           <input type="hidden" name="matchId" value={context.matchId} />
           <input type="hidden" name="extended" value={context.extended ? "false" : "true"} />
+          {!context.extended && !canExtend ? <input type="hidden" name="override" value="true" /> : null}
           <Button
             type="submit"
             size="sm"
             variant={context.extended ? "ghost" : "secondary"}
             pending={extPending}
             pendingLabel="…"
-            disabled={!context.extended && !canExtend}
           >
-            {context.extended ? "Remove" : "Book it"}
+            {context.extended ? "Remove" : canExtend ? "Book it" : "Book anyway"}
           </Button>
         </form>
         <FeedbackMessage ok={extState.ok} message={extState.message} className="basis-full" />

@@ -112,7 +112,7 @@ function ActivateForm({ matchId, active }: { matchId: number; active: boolean })
         <p className="text-sm font-medium">Self-service payments</p>
         <p className="mt-0.5 text-xs text-neutral-500">
           {active
-            ? "Players can see their share and mark themselves paid on their Payments tab."
+            ? "Players can see their share and mark themselves paid on their Payments page."
             : "Closed — players cannot see or update payments for this match."}
         </p>
       </div>

@@ -117,6 +117,11 @@ backup, write-freeze and opening-review safeguards.
 - No opening cash entries were created: verified statement amounts must still be
   recorded through the reviewed opening workflow before treating the new ledger
   as reconciled bank holdings.
+- Follow-up 0052 (approved): recording a receipt for an unpaid pay-per-match
+  share failed because the guard against un-marking verified receipts also
+  blocked marking them paid. 0052 blocks only un-marking/deletion, and adds a
+  logged admin override to book the optional extension below the player
+  threshold.
 
 Do not mark all release acceptance checks complete:
 

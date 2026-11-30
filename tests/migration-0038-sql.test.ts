@@ -98,3 +98,23 @@ test("0038 confirm extension snapshots that day's cost and clears it on removal"
     await db.close();
   }
 });
+
+test("0052 lets an admin book the extension below the player threshold; the normal path still refuses", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(BEFORE_0038);
+    await migrate(db);
+    const sql = readFileSync(new URL("../drizzle/0052_receipt_flag_and_extension_override.sql", import.meta.url), "utf8");
+    for (const statement of sql.split("--> statement-breakpoint")) if (statement.trim()) await db.query(statement);
+    await db.exec(`UPDATE matches SET extension_threshold = 21 WHERE id = 10;
+      INSERT INTO season_match_occurrences VALUES (10, 1);`);
+    await assert.rejects(() => db.query(`SELECT sideline_confirm_extension(10, true)`), /21 participants/);
+    await db.query(`SELECT sideline_confirm_extension(10, true, true)`);
+    assert.deepEqual((await db.query(`SELECT extended, extension_cost_minor FROM matches WHERE id = 10`)).rows,
+      [{ extended: true, extension_cost_minor: 10000 }]);
+    assert.deepEqual((await db.query(`SELECT event FROM match_automation_audit`)).rows,
+      [{ event: "Extension booked by admin below the player threshold" }]);
+  } finally {
+    await db.close();
+  }
+});

@@ -16,9 +16,7 @@ function TabLabel({ icon, text }: { icon: SectionIconName; text: string }) {
  * Secondary navigation shared across the pages of a single match. On desktop
  * (lg+) it renders a left rail (SectionRail); on tablets a top tab strip; on
  * phones a fixed bottom bar (see MatchTabsMobile) so section switching feels
- * like the rest of the app.
- * The Payments tab is always shown; the page itself explains when payments
- * are not open yet.
+ * like the rest of the app. Payments live on the app-wide Payments page, not here.
  */
 export function MatchNav({
   matchId,
@@ -39,7 +37,6 @@ export function MatchNav({
     { href: `/matches/${matchId}/availability`, icon: "availability", text: "Availability" },
     { href: `/matches/${matchId}/vote`, icon: "votes", text: "Rate" },
     { href: `/matches/${matchId}/stats`, icon: "stats", text: "Stats" },
-    { href: `/matches/${matchId}/payments`, icon: "payments", text: "Payments" },
     ...(isAdmin || canScore
       ? [{ href: `/matches/${matchId}/matchday`, icon: "scoring", text: "Matchday", admin: true } as MatchTab]
       : []),

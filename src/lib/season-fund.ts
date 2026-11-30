@@ -411,10 +411,10 @@ export async function deleteCharge(chargeId: number): Promise<void> {
   await sqlClient.query(`DELETE FROM guest_charges WHERE id = $1`, [chargeId]);
 }
 
-export async function setMatchExtended(matchId: number, extended: boolean): Promise<void> {
+export async function setMatchExtended(matchId: number, extended: boolean, override = false): Promise<void> {
   await sqlClient.transaction([
     sqlClient.query(`SELECT id FROM matches WHERE id=$1 FOR UPDATE`, [matchId]),
-    sqlClient.query(`SELECT sideline_confirm_extension($1,$2)`, [matchId, extended]),
+    sqlClient.query(`SELECT sideline_confirm_extension($1,$2,$3)`, [matchId, extended, override]),
   ]);
 }
 
