@@ -67,7 +67,7 @@ function MatchCard({ m, showHeader }: { m: PlayerPaymentMatch; showHeader: boole
         }`}
       >
         <p className="text-xs font-semibold uppercase tracking-widest opacity-70">
-          {settled ? "Recorded paid (not reconciled)" : "To pay"}
+          {settled ? "Paid" : "To pay"}
         </p>
         <div className="mt-1 flex items-center justify-between gap-3">
           <p className="text-3xl font-extrabold tabular-nums">{fmt(shown)}</p>
@@ -101,16 +101,13 @@ function MatchCard({ m, showHeader }: { m: PlayerPaymentMatch; showHeader: boole
         <input type="hidden" name="matchId" value={m.matchId} />
         <input type="hidden" name="paid" value={settled ? "0" : "1"} />
         {settled ? (
-          <>
-            <button
-              type="button"
-              disabled
-              className="flex w-full cursor-not-allowed items-center justify-center rounded-xl bg-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
-            >
-              Recorded paid
-            </button>
-            <p className="text-center text-xs text-neutral-500">Contact an admin if this record needs correction.</p>
-          </>
+          <button
+            type="button"
+            disabled
+            className="flex w-full cursor-not-allowed items-center justify-center rounded-xl bg-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+          >
+            Paid ✓
+          </button>
         ) : (
           <div className="flex gap-2">
             {m.payLink ? (

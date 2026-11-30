@@ -193,10 +193,12 @@ PGlite tests execute the migration in isolated memory without deployment writes.
 Migrations 0048-0051 build on the single-group 0038/0039 payment milestone;
 they are not the separate platform migrations. `dues` remains the operational
 read model. `payment-accounting` uses immutable actual cash events, whole-bill
-receipt lines, exact credit uses, member-consented donations and timestamped cash
+receipt lines, exact credit uses and timestamped cash
 checkpoints. Unmatched receipts stay held until an actual return or exact
 whole-bill allocation; allocation does not create cash a second time.
-The old `fund_entries` projection remains labeled legacy surplus, not actual cash.
+The old `fund_entries` projection is no longer shown in the payments UI. The
+member refund-request and donation functions remain in the schema but have no UI:
+only admins record refunds of unused credit.
 
 Complex mutations run in bounded PostgreSQL functions with deterministic source
 locks and a shared financial advisory lock, compatible with Neon HTTP batching.
@@ -225,9 +227,8 @@ checkpoints use identity ordering, not transaction-start timestamps, for "latest
 The workspace provides selected-season cards and separate consolidated all-season
 PLN reconciliation, including archived liabilities and non-season cash. Opening
 funds must not duplicate carryover. Bank checkpoints capture the combined ledger
-position atomically. `sideline_payment_audit` supports paginated/date/member/source
-drill-down; player reads force authenticated ownership and exclude private draft
-changes. Draft changes retain before/after evidence and publishing rejects past
+position atomically. `sideline_payment_audit` backs the admin-only History tab
+with paginated date/member/source filters. Draft changes retain before/after evidence and publishing rejects past
 deadlines. Daily draft preparation uses the configurable `payment_monthly_draft_day`
 (1-28, default 25).
 

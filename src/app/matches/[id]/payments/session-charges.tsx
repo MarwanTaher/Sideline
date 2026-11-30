@@ -42,6 +42,42 @@ export default function SessionCharges({
   const shortfall = context.extended ? context.extensionCostMinor - expected : 0;
   const tooFewForExtension =
     context.extended && context.extraCount < context.extensionMinExtra;
+  const canExtend = !(context.extensionMinutes === 0 || (context.extensionThreshold != null && context.squadCount < context.extensionThreshold));
+
+  if (financialReview) {
+    if (context.extensionMinutes === 0) return null;
+    return (
+      <section className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-black/[0.06] bg-white px-4 py-3 text-sm shadow-sm dark:border-white/10 dark:bg-neutral-900">
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">
+            Extra {context.extensionMinutes} minutes {context.extended ? "booked" : ""}
+          </p>
+          <p className="text-xs text-neutral-500">
+            {formatMinor(context.extensionCostMinor)}
+            {context.extensionThreshold != null ? ` · ${context.squadCount}/${context.extensionThreshold} players` : ""}
+          </p>
+          {context.extended && context.extensionThreshold != null && context.squadCount < context.extensionThreshold ? (
+            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Fewer players than needed now — check the booking.</p>
+          ) : null}
+        </div>
+        <form action={extAction}>
+          <input type="hidden" name="matchId" value={context.matchId} />
+          <input type="hidden" name="extended" value={context.extended ? "false" : "true"} />
+          <Button
+            type="submit"
+            size="sm"
+            variant={context.extended ? "ghost" : "secondary"}
+            pending={extPending}
+            pendingLabel="…"
+            disabled={!context.extended && !canExtend}
+          >
+            {context.extended ? "Remove" : "Book it"}
+          </Button>
+        </form>
+        <FeedbackMessage ok={extState.ok} message={extState.message} className="basis-full" />
+      </section>
+    );
+  }
 
   return (
     <section className="mt-6 rounded-2xl border border-black/[0.06] bg-white p-4 shadow-sm dark:border-white/10 dark:bg-neutral-900">

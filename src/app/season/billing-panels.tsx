@@ -31,15 +31,7 @@ export function MultisportReporter({
 
   return (
     <div>
-      <p className="text-xs text-neutral-500">
-        Report each scan made with your own card. An admin confirms it, and the
-        credit comes off your next bill — as much as that bill can take; any
-        rest comes off the one after. The discount is yours alone — it is never
-        shared with the group. If no bill is left (you withdrew or the season
-        ended), an admin refunds it or, if you agree, adds it to the group fund.
-        Not on a core seat? Your scan comes off that session&apos;s fee instead.
-      </p>
-      <ul className="mt-3 divide-y divide-black/5 dark:divide-white/10">
+      <ul className="divide-y divide-black/5 dark:divide-white/10">
         {matches.map((m) => (
           <ScanRow
             key={m.id}
@@ -74,7 +66,7 @@ function ScanRow({
 
   const badge =
     scan?.corrected
-      ? { text: "corrected - see Payments history", cls: "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" }
+      ? { text: "not accepted", cls: "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" }
       : scan?.settledAs === "refunded"
       ? { text: "refunded", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300" }
       : scan?.settledAs === "fund"

@@ -9,7 +9,6 @@ import {
   bucketDues,
   clubToday,
   dueTitle,
-  duePayeeLabel,
   formatDueAmount,
   formatOwed,
   groupDuesByPayee,
@@ -20,12 +19,10 @@ import {
 import { getPaymentDetails } from "@/lib/season-billing";
 import { combinedTransferReference, monthLabel } from "@/lib/season-payment-summary";
 import { getPlayerPaymentForMatch } from "@/lib/payments";
-import { listPlayerCharges } from "@/lib/season-fund";
-import { PlayerCreditHistory } from "./credit-history";
+import { listMemberCredits } from "@/lib/payment-accounting";
 import { PlayerScanReporter } from "./scan-reporter";
 import { PaymentsPlayerMatch } from "@/app/matches/[id]/payments/payments-player";
 import { PayGroup, type PayGroupLine } from "./pay-group";
-import { PaymentAudit,type AuditParams } from "@/app/admin/payments/audit-section";
 
 export const metadata = {
   title: "Payments · Sideline",
@@ -35,18 +32,8 @@ export const dynamic = "force-dynamic";
 
 const HISTORY_LIMIT = 20;
 
-/**
- * The player's one payments page (review §5.3): everything they owe or have
- * paid — season bills, match pot shares, session and replacement charges —
- * from the dues ledger, grouped by who the money goes to, with the payment
- * details and one "I've paid" per payee. Season ▸ Payments and a match's
- * Payments tab both lead here.
- */
-export default async function PaymentsPage({
-  searchParams,
-}: {
-  searchParams: Promise<AuditParams & { match?: string }>;
-}) {
+/** The player's one payments page: what to pay, how, and what's already paid. */
+export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ match?: string }> }) {
   const session = await auth();
   if (!session?.user) redirect("/login");
   const playerId = session.user.playerId;
@@ -54,87 +41,77 @@ export default async function PaymentsPage({
   const pid = Number(playerId);
   const playerName = session.user.name ?? "";
 
-  const params = await searchParams;
-  const { match } = params;
+  const { match } = await searchParams;
   const matchFilter = match && /^\d+$/.test(match) ? Number(match) : null;
 
   const today = clubToday();
-  const [allDues, charges] = await Promise.all([
-    listPlayerDues(pid),
-    listPlayerCharges(pid),
-  ]);
+  const [allDues, credits] = await Promise.all([listPlayerDues(pid), listMemberCredits(pid)]);
   const dues = matchFilter == null ? allDues : allDues.filter((d) => d.matchId === matchFilter);
   const b = bucketDues(dues, today);
   const owed = formatOwed(b.owedByCurrency);
-  const refundMinor = charges
-    .filter((c) => matchFilter == null || c.matchId === matchFilter)
-    .reduce((sum, c) => sum + c.refundDueMinor, 0);
+  const nextDue = b.toPay.find((d) => d.dueOn)?.dueOn ?? null;
+  const creditMinor = credits.reduce((sum, c) => sum + c.remainingMinor, 0);
 
-  const toPay = await Promise.all(
-    groupDuesByPayee(b.toPay).map((g) => renderGroup(g, { pid, playerName, waiting: false, today })),
-  );
-  const waiting = await Promise.all(
-    groupDuesByPayee(b.waiting).map((g) => renderGroup(g, { pid, playerName, waiting: true, today })),
-  );
+  const [toPay, waiting] = await Promise.all([
+    Promise.all(groupDuesByPayee(b.toPay).map((g) => renderGroup(g, { pid, playerName, waiting: false, today }))),
+    Promise.all(groupDuesByPayee(b.waiting).map((g) => renderGroup(g, { pid, playerName, waiting: true, today }))),
+  ]);
 
   return (
     <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Payments</h1>
-        <p className="text-sm font-semibold tabular-nums">
-          {owed ? `You owe ${owed}` : "Nothing to pay"}
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold tracking-tight">Payments</h1>
       {matchFilter != null ? (
         <p className="mt-1 text-sm text-neutral-500">
-          Showing one match.{" "}
-          <Link href="/payments" className="font-medium text-emerald-700 underline underline-offset-2 dark:text-emerald-300">
-            Show everything
+          One match only ·{" "}
+          <Link href="/payments" className="font-medium text-emerald-700 hover:underline dark:text-emerald-300">
+            Show all
           </Link>
         </p>
-      ) : (
-        <p className="mt-1 text-sm text-neutral-500">
-          Everything you owe, in one place. Normal match shares still use legacy payment
-          records, not reconciled receipts. Season bills and session fees are confirmed by
-          an admin when the money arrives.
-        </p>
-      )}
-
-      {refundMinor > 0 ? (
-        <ul className="mt-3 space-y-1 text-xs text-emerald-800 dark:text-emerald-300">
-          {refundMinor > 0 ? (
-            <li>
-              A late scan benefit of {formatMinor(refundMinor)} was recorded. See the credit history below for its remaining balance or refund.
-            </li>
-          ) : null}
-        </ul>
       ) : null}
-      <PlayerCreditHistory playerId={pid} />
+
+      <section
+        className={`mt-4 rounded-2xl p-5 ${
+          owed
+            ? b.overdue.length
+              ? "bg-red-50 text-red-950 dark:bg-red-950/30 dark:text-red-100"
+              : "bg-amber-50 text-amber-950 dark:bg-amber-950/25 dark:text-amber-100"
+            : "bg-emerald-50 text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
+        }`}
+      >
+        <p className="text-xs font-semibold uppercase tracking-widest opacity-70">{owed ? "You owe" : "All paid up"}</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums">{owed || "✓"}</p>
+        {owed && nextDue ? (
+          <p className="mt-1 text-sm opacity-80">
+            {b.overdue.length ? `Overdue since ${fmtDate(b.overdue[0].dueOn)}` : `Next due ${fmtDate(nextDue)}`}
+          </p>
+        ) : !owed && b.waiting.length ? (
+          <p className="mt-1 text-sm opacity-80">Waiting for an admin to confirm {b.waiting.length === 1 ? "your payment" : "your payments"}.</p>
+        ) : null}
+        {creditMinor > 0 ? (
+          <p className="mt-3 inline-flex rounded-full bg-white/70 px-3 py-1 text-xs font-medium text-emerald-800 dark:bg-black/20 dark:text-emerald-200">
+            {formatMinor(creditMinor)} credit · comes off your next bill
+          </p>
+        ) : null}
+      </section>
+
+      {toPay.length ? <Section title="To pay">{toPay}</Section> : null}
+      {waiting.length ? <Section title="Sent">{waiting}</Section> : null}
+
       <PlayerScanReporter playerId={pid} matchId={matchFilter} />
 
-      <Section title="To pay" count={b.toPay.length}>
-        {toPay.length === 0 ? <Empty>You&apos;re all settled.</Empty> : <div className="space-y-4">{toPay}</div>}
-      </Section>
-
-      {waiting.length > 0 ? (
-        <Section title="Waiting for confirmation" count={b.waiting.length}>
-          <div className="space-y-4">{waiting}</div>
-        </Section>
-      ) : null}
-
       {b.history.length > 0 ? (
-        <details className="mt-6">
-          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            History ({b.history.length})
+        <details className="group mt-6 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold">
+            Paid
+            <span className="text-xs font-normal text-neutral-500 group-open:hidden">Show {Math.min(b.history.length, HISTORY_LIMIT)}</span>
           </summary>
-          <ul className="mt-2 divide-y divide-black/5 rounded-2xl border border-black/[0.06] bg-white px-4 dark:divide-white/10 dark:border-white/10 dark:bg-neutral-900">
+          <ul className="divide-y divide-black/5 border-t border-black/5 dark:divide-white/10 dark:border-white/10">
             {b.history.slice(0, HISTORY_LIMIT).map((d) => (
               <HistoryRow key={d.key} due={d} />
             ))}
           </ul>
         </details>
       ) : null}
-      <PaymentAudit params={params} playerId={pid} matchFilter={matchFilter} />
     </main>
   );
 }
@@ -143,17 +120,12 @@ async function renderGroup(
   g: PayeeGroup,
   ctx: { pid: number; playerName: string; waiting: boolean; today: string },
 ): Promise<ReactNode> {
-  // A normal match's pot: the match card has the details, guests and the
-  // trusted "I've paid".
   if (g.kind === "match" && g.matchId != null) {
     const view = await getPlayerPaymentForMatch(g.matchId, ctx.pid);
     if (!view) return null;
     return (
-      <div key={g.id} className="rounded-2xl border border-black/[0.06] bg-white p-4 dark:border-white/10 dark:bg-neutral-900">
-        <h3 className="text-sm font-semibold">
-          Match pot · {matchLabel(view.playedOn)}
-          {view.finalShare ? <span className="ml-2 text-xs font-normal text-neutral-500">share fixed by the admin</span> : null}
-        </h3>
+      <div key={g.id} className="rounded-2xl border border-black/[0.06] bg-white p-4 shadow-sm dark:border-white/10 dark:bg-neutral-900">
+        <h3 className="text-sm font-semibold">{matchLabel(view.playedOn)}</h3>
         <PaymentsPlayerMatch match={view} />
       </div>
     );
@@ -162,23 +134,25 @@ async function renderGroup(
   const lines: PayGroupLine[] = g.dues.map((d) => ({
     key: d.key,
     title: dueTitle(d),
-    detail: isOverdue(d, ctx.today) ? `overdue since ${fmtDate(d.dueOn)}` : `due ${fmtDate(d.dueOn)}`,
+    detail: ctx.waiting ? "" : isOverdue(d, ctx.today) ? `overdue since ${fmtDate(d.dueOn)}` : d.dueOn ? `due ${fmtDate(d.dueOn)}` : "",
+    overdue: !ctx.waiting && isOverdue(d, ctx.today),
     amount: formatDueAmount(d),
   }));
+  const items = g.dues.map((d) => ({ key: d.key, amount: d.amountMinor, currency: d.currency }));
   const pln = g.owedByCurrency.PLN ?? 0;
 
   if (g.kind === "direct") {
     return (
       <PayGroup
         key={g.id}
-        title={`To ${g.payeeName ?? "a subscriber"}`}
+        title={`To ${g.payeeName ?? "a teammate"}`}
         lines={lines}
-        items={g.dues.map((d) => ({ key: d.key, amount: d.amountMinor, currency: d.currency }))}
+        items={items}
         owedByCurrency={g.owedByCurrency}
         amountMinor={pln}
         waiting={ctx.waiting}
         reference={`Sideline replacement ${ctx.playerName}`}
-        directTo={g.payeeName ?? "the subscriber"}
+        directTo={g.payeeName ?? "them"}
       />
     );
   }
@@ -186,22 +160,14 @@ async function renderGroup(
   const details = g.dues[0]?.paymentProfile ?? (g.seasonId ? await getPaymentDetails(g.seasonId) : null);
   const periods = g.dues.filter((d) => d.source === "season_invoice" && d.period).map((d) => d.period!);
   const reference =
-    periods.length > 0
-      ? combinedTransferReference(ctx.playerName, periods)
-      : `Sideline fees ${ctx.playerName}`.trim();
-  const what = [
-    periods.length > 0 ? periods.map(monthLabel).join(", ") : "",
-    g.dues.some((d) => d.source !== "season_invoice") ? "session fees" : "",
-  ]
-    .filter(Boolean)
-    .join(" + ");
+    periods.length > 0 ? combinedTransferReference(ctx.playerName, periods) : `Sideline fees ${ctx.playerName}`.trim();
 
   return (
     <PayGroup
       key={g.id}
-      title={`Group account · ${what}`}
+      title={periods.length ? periods.map(monthLabel).join(" + ") : "Match fees"}
       lines={lines}
-      items={g.dues.map((d) => ({ key: d.key, amount: d.amountMinor, currency: d.currency }))}
+      items={items}
       owedByCurrency={g.owedByCurrency}
       amountMinor={pln}
       waiting={ctx.waiting}
@@ -215,42 +181,24 @@ async function renderGroup(
   );
 }
 
-function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-6">
-      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-        {title} {count > 0 ? `(${count})` : ""}
-      </h2>
-      {children}
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">{title}</h2>
+      <div className="space-y-4">{children}</div>
     </section>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return (
-    <p className="rounded-2xl border border-black/[0.06] bg-white p-4 text-sm text-neutral-500 dark:border-white/10 dark:bg-neutral-900">
-      {children}
-    </p>
   );
 }
 
 function HistoryRow({ due }: { due: Due }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
+    <li className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
       <div className="min-w-0">
-        <p className="font-medium">{dueTitle(due)}</p>
-        <p className="text-xs text-neutral-500">
-          {duePayeeLabel(due)}
-          {due.confirmedAt ? ` · paid ${fmtDate(due.confirmedAt.slice(0, 10))}` : ""}
-        </p>
+        <p className="truncate font-medium">{dueTitle(due)}</p>
+        {due.confirmedAt ? <p className="text-xs text-neutral-500">{fmtDate(due.confirmedAt.slice(0, 10))}</p> : null}
       </div>
-      <span className="text-right tabular-nums text-neutral-500">
-        {formatDueAmount(due)}
-        <span className="block text-xs">
-          {due.source === "season_invoice" && due.amountMinor === 0 ? "Settled by credit / no payment due"
-            : due.receiptKey ? "Verified receipt" : due.source === "match_share" ? "Recorded paid (not reconciled)"
-              : due.payee === "player" ? "Legacy direct receipt (not group cash)" : "Legacy confirmation (cash not verified)"}
-        </span>
+      <span className="shrink-0 tabular-nums text-neutral-500">
+        {due.amountMinor === 0 ? "Covered by credit" : formatDueAmount(due)}
       </span>
     </li>
   );

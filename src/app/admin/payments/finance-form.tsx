@@ -4,72 +4,213 @@ import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ReceiptBill } from "@/lib/payment-accounting";
 import { financeAction, type FinanceActionState } from "./finance-actions";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonVariant } from "@/components/ui/button";
 import { FeedbackMessage } from "@/components/ui/banner";
 
-const INITIAL: FinanceActionState = { ok: false,message: "" };
-const input = "mt-1 w-full rounded-lg border border-black/15 bg-transparent px-3 py-2 dark:border-white/15";
+const INITIAL: FinanceActionState = { ok: false, message: "" };
+const field =
+  "mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2 text-sm dark:border-white/15 dark:bg-neutral-900";
 
-export function FinanceForm({ kind, label, bills, seasonId, playerId, matchId, reverses, defaultAmount,existingReceipt }: {
-  kind: "receipt" | "direct" | "refund" | "opening" | "facility" | "checkpoint" | "bank-checkpoint" | "reversal" | "unmatched" | "unmatched-refund" | "allocate";
-  label: string; bills?: ReceiptBill[]; seasonId?: number; playerId?: number; matchId?: number;
-  reverses?: string; defaultAmount?: number; existingReceipt?: string;
-}) {
+export type FinanceKind =
+  | "receipt" | "direct" | "refund" | "opening" | "facility" | "checkpoint"
+  | "bank-checkpoint" | "reversal" | "unmatched" | "unmatched-refund" | "allocate";
+
+/** Idempotency key + transaction time, created when the admin opens the form. */
+export type Operation = { key: string; when: string };
+export function newOperation(): Operation {
+  return { key: crypto.randomUUID(), when: new Date().toISOString() };
+}
+
+export type FinanceFields = {
+  kind: FinanceKind;
+  bills?: ReceiptBill[];
+  seasonId?: number;
+  playerId?: number;
+  matchId?: number;
+  reverses?: string;
+  defaultAmount?: number;
+  existingReceipt?: string;
+  defaultReference?: string;
+  /** Lets the admin pick who sent unidentified money. */
+  members?: Array<{ id: number; name: string }>;
+};
+
+const HINTS: Partial<Record<FinanceKind, string>> = {
+  direct: "Paid straight to the member, so no group money is recorded.",
+  allocate: "Uses money already recorded — no new receipt.",
+  unmatched: "Kept aside until you match it to bills. It doesn't mark anything paid.",
+  "unmatched-refund": "Money you actually sent back.",
+  reversal: "Cancels a record entered by mistake. The original stays in history.",
+  refund: "Money you actually sent back from their unused credit.",
+  checkpoint: "Compares your real balance with the app. Nothing is changed.",
+  "bank-checkpoint": "Compares your real balance with the app. Nothing is changed.",
+  opening: "Money the group already had before it used the app.",
+};
+
+const SUBMIT: Record<FinanceKind, string> = {
+  receipt: "Confirm received",
+  direct: "Confirm",
+  refund: "Record refund",
+  opening: "Save opening cash",
+  facility: "Record payment",
+  checkpoint: "Save check",
+  "bank-checkpoint": "Save check",
+  reversal: "Reverse it",
+  unmatched: "Record money",
+  "unmatched-refund": "Record return",
+  allocate: "Match to bills",
+};
+
+function localDate(iso: string): string {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+export function FinancePanel({
+  operation,
+  onCancel,
+  className = "",
+  ...f
+}: FinanceFields & { operation: Operation; onCancel?: () => void; className?: string }) {
   const router = useRouter();
-  const [state,action,pending] = useActionState(financeAction,INITIAL);
-  const [operation,setOperation] = useState<{ key: string; when: string } | null>(null);
-  const checkpoint = kind==="checkpoint" || kind==="bank-checkpoint";
-  useEffect(() => { if (state.ok) router.refresh(); },[state,router]);
+  const [state, action, pending] = useActionState(financeAction, INITIAL);
+  const [when, setWhen] = useState(operation.when);
+  useEffect(() => {
+    if (state.ok) router.refresh();
+  }, [state, router]);
+
+  const checkpoint = f.kind === "checkpoint" || f.kind === "bank-checkpoint";
+  const today = localDate(operation.when);
+  const hint = HINTS[f.kind];
+
   return (
-    <details className="mt-2 rounded-xl border border-black/10 p-3 text-sm dark:border-white/10"
-      onToggle={(event) => {
-        if (event.currentTarget.open && !operation) setOperation({ key: crypto.randomUUID(),when: new Date().toISOString() });
-      }}>
-      <summary className="cursor-pointer font-medium">{label}</summary>
-      <form action={action} className="mt-3 grid gap-3 sm:grid-cols-2">
-        <input type="hidden" name="kind" value={kind} />
-        <input type="hidden" name="operationKey" value={operation?.key ?? ""} />
-        <input type="hidden" name="occurredAt" value={operation?.when ?? ""} />
-        {operation && !checkpoint ? <label className="sm:col-span-2">Transaction time (your local timezone)
-          <input required type="datetime-local" className={input}
-            value={new Date(new Date(operation.when).getTime()-new Date(operation.when).getTimezoneOffset()*60000).toISOString().slice(0,16)}
-            onChange={(event) => { if (event.target.value) setOperation({ ...operation,when: new Date(event.target.value).toISOString() }); }} />
-        </label> : null}
-        {bills ? <input type="hidden" name="items" value={JSON.stringify(bills)} /> : null}
-        {seasonId != null ? <input type="hidden" name="seasonId" value={seasonId} /> : null}
-        {playerId != null ? <input type="hidden" name="playerId" value={playerId} /> : null}
-        {matchId != null ? <input type="hidden" name="matchId" value={matchId} /> : null}
-        {reverses ? <input type="hidden" name="reverses" value={reverses} /> : null}
-        {existingReceipt ? <input type="hidden" name="existingReceipt" value={existingReceipt} /> : null}
-        {kind === "unmatched" ? <label>Payer player ID (optional if unknown)
-          <input type="number" min={1} name="playerId" className={input} />
-        </label> : null}
-        <label>Actual amount ({bills?.[0]?.currency ?? "PLN"})
-          <input required name="amount" inputMode="decimal" defaultValue={defaultAmount == null ? "" : (defaultAmount/100).toFixed(2)} className={input} />
+    <form
+      action={action}
+      className={`w-full basis-full rounded-xl border border-black/10 bg-neutral-50 p-3 text-sm dark:border-white/10 dark:bg-neutral-950/50 ${className}`.trim()}
+    >
+      <input type="hidden" name="kind" value={f.kind} />
+      <input type="hidden" name="operationKey" value={operation.key} />
+      <input type="hidden" name="occurredAt" value={when} />
+      {f.bills ? <input type="hidden" name="items" value={JSON.stringify(f.bills)} /> : null}
+      {f.seasonId != null ? <input type="hidden" name="seasonId" value={f.seasonId} /> : null}
+      {f.playerId != null && f.kind !== "unmatched" ? <input type="hidden" name="playerId" value={f.playerId} /> : null}
+      {f.matchId != null ? <input type="hidden" name="matchId" value={f.matchId} /> : null}
+      {f.reverses ? <input type="hidden" name="reverses" value={f.reverses} /> : null}
+      {f.existingReceipt ? <input type="hidden" name="existingReceipt" value={f.existingReceipt} /> : null}
+      {checkpoint ? <input type="hidden" name="method" value="checkpoint" /> : null}
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="block">
+          <span className="text-xs font-medium text-neutral-500">
+            {checkpoint ? "Real balance" : "Amount"} ({f.bills?.[0]?.currency ?? "PLN"})
+          </span>
+          <input
+            required
+            name="amount"
+            inputMode="decimal"
+            autoFocus
+            defaultValue={f.defaultAmount == null ? "" : (f.defaultAmount / 100).toFixed(2)}
+            className={`${field} tabular-nums`}
+          />
         </label>
-        {checkpoint ? <input type="hidden" name="method" value="checkpoint" /> : <label>Method
-          <select required name="method" className={input}><option value="bank">Bank transfer</option><option value="cash">Cash</option><option value="checkpoint">Verified statement / checkpoint</option></select>
-        </label>}
-        <label className="sm:col-span-2">Transfer reference / evidence / explanation
-          <input required minLength={kind==="bank-checkpoint" ? 5 : 3} maxLength={300} name="reference" className={input} />
+        {!checkpoint ? (
+          <>
+            <label className="block">
+              <span className="text-xs font-medium text-neutral-500">How</span>
+              <select required name="method" className={field} defaultValue="bank">
+                <option value="bank">Bank transfer</option>
+                <option value="blik">BLIK</option>
+                <option value="cash">Cash</option>
+                {f.kind === "opening" ? <option value="checkpoint">Bank statement</option> : null}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-neutral-500">Date</span>
+              <input
+                required
+                type="date"
+                max={today}
+                value={localDate(when)}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  setWhen(e.target.value === today ? operation.when : new Date(`${e.target.value}T12:00`).toISOString());
+                }}
+                className={field}
+              />
+            </label>
+          </>
+        ) : null}
+        {f.kind === "unmatched" && f.members ? (
+          <label className="block sm:col-span-3">
+            <span className="text-xs font-medium text-neutral-500">From</span>
+            <select name="playerId" className={field} defaultValue="">
+              <option value="">Not sure</option>
+              {f.members.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <label className="block sm:col-span-3">
+          <span className="text-xs font-medium text-neutral-500">Note</span>
+          <input
+            required
+            name="reference"
+            minLength={f.kind === "bank-checkpoint" ? 5 : 3}
+            maxLength={300}
+            defaultValue={f.defaultReference ?? ""}
+            placeholder="Transfer title, or a short note"
+            className={field}
+          />
         </label>
-        {kind === "refund" ? <label className="sm:col-span-2">Refund reason / member request
-          <input required minLength={3} name="note" maxLength={300} className={input} />
-        </label> : null}
-        {kind === "bank-checkpoint" ? <label className="flex items-start gap-2 sm:col-span-2">
-          <input required type="checkbox" name="reviewedOpenings" />I reviewed openings across all seasons: these are distinct starting funds, not repeated prior-season closing balances. The actual amount covers all group bank and cash holdings in PLN.
-        </label> : null}
-        <p className="text-xs text-neutral-500 sm:col-span-2">
-          {checkpoint ? "Compare the current actual holdings with the ledger now. A checkpoint does not create cash or silently fix a difference."
-            : kind === "direct" ? "Acknowledges a legacy transfer to a member. No group cash is recorded."
-            : kind === "allocate" ? "Match the remaining recorded cash to whole bills. This does not create another cash receipt."
-            : kind === "unmatched" ? "Record an actual short, excess or unidentified transfer. It is held, not spendable, and does not mark a bill paid."
-            : kind === "receipt" ? "Record money actually received for these whole bills. The amount must match exactly."
-              : "Record an actual completed transaction, not a planned payment. Corrections retain the original record."}
-        </p>
-        <Button type="submit" disabled={!operation || state.ok} pending={pending} pendingLabel="Recording...">Record</Button>
-        <FeedbackMessage ok={state.ok} message={state.message} className="sm:col-span-2" />
-      </form>
-    </details>
+        {f.kind === "refund" ? (
+          <label className="block sm:col-span-3">
+            <span className="text-xs font-medium text-neutral-500">Why</span>
+            <input required name="note" minLength={3} maxLength={300} placeholder="e.g. left the group" className={field} />
+          </label>
+        ) : null}
+        {f.kind === "bank-checkpoint" ? (
+          <label className="flex items-start gap-2 text-xs sm:col-span-3">
+            <input required type="checkbox" name="reviewedOpenings" className="mt-0.5" />
+            Opening cash per season is counted once — no balance carried over twice.
+          </label>
+        ) : null}
+      </div>
+
+      {hint ? <p className="mt-2 text-xs text-neutral-500">{hint}</p> : null}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={state.ok} pending={pending} pendingLabel="Saving…">
+          {SUBMIT[f.kind]}
+        </Button>
+        {onCancel ? (
+          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+            {state.ok ? "Close" : "Cancel"}
+          </Button>
+        ) : null}
+        <FeedbackMessage ok={state.ok} message={state.ok ? "Saved." : state.message} />
+      </div>
+    </form>
+  );
+}
+
+/** A button that opens a short inline form. Place it in a `flex-wrap` row: the form wraps onto its own line. */
+export function FinanceForm({
+  label,
+  variant = "secondary",
+  ...fields
+}: FinanceFields & { label: string; variant?: ButtonVariant }) {
+  const [operation, setOperation] = useState<Operation | null>(null);
+  return (
+    <>
+      <Button
+        size="sm"
+        variant={operation ? "ghost" : variant}
+        aria-expanded={operation != null}
+        onClick={() => setOperation(operation ? null : newOperation())}
+      >
+        {operation ? "Close" : label}
+      </Button>
+      {operation ? <FinancePanel {...fields} operation={operation} className="mt-1" /> : null}
+    </>
   );
 }

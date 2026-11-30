@@ -38,9 +38,10 @@ Implemented locally:
 - Short/excess/unidentified transfers can be recorded as held cash without
   settling a bill. Actual excess returns and exact whole-bill allocation link to
   the original receipt, without manufacturing another cash receipt.
-- Players can request/cancel a credit refund and inspect earnings/uses across
-  seasons. Pending requests reserve credit from automatic invoice allocation.
-  Admins record actual refunds; they cannot donate a member's money.
+- Players cannot request refunds or donate credit, and they have no audit view
+  (simplified after user review). Unused credit comes off the next bill; admins
+  record an actual refund when needed. The underlying database functions remain
+  unused by the UI.
 - MultiSport reporting is also available in player Payments, reusing the existing
   reporter. Scan review uses the correct booking's rate and frozen core
   membership, not a submitted season ID or later attendance/rate changes.
@@ -84,9 +85,11 @@ Implemented locally:
   non-season cash. Opening entries must be distinct starting funds, not duplicated
   carryover; checkpoint confirmation requires that review. Snapshots retain the
   ledger position then rather than comparing against later movements.
-- Admin and member audit history supports pagination, date/season/type/source
-  filters and admin member selection. Player queries force authenticated ownership
-  and exclude private draft changes. Corrections can be opened from source rows.
+- Admin History supports pagination and date/season/type/member filters, with
+  Fix and Undo on each row. Players no longer see audit history.
+- After user review the workspaces were simplified: admin tabs To do, Matches,
+  Season bills, Money, History and Settings, with prefilled one-click forms and
+  plain-language labels; the legacy surplus estimate is no longer shown.
 - Monthly draft preparation is configurable (day 1-28, default 25). Refresh
   preserves before/after days, rate, split, gross, credit and deadline evidence.
   Publication refuses past deadlines; late-start preparation suggests a fresh

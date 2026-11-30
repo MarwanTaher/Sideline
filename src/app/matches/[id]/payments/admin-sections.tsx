@@ -26,20 +26,7 @@ import { MatchFinanceReview } from "@/app/admin/payments/match-finance-review";
 /** Everything the admin manages for one match's payments. */
 export async function MatchPaymentsAdmin({ matchId }: { matchId: number }) {
   const seasonMatch = await isSeasonMatch(matchId);
-  return (
-    <>
-      <SessionChargesSection matchId={matchId} />
-      {seasonMatch ? <SeasonPotNotice /> : <AdminSection matchId={matchId} />}
-    </>
-  );
-}
-function SeasonPotNotice() {
-  return (
-    <p className="mt-6 rounded-xl border border-black/10 p-4 text-sm text-neutral-500 dark:border-white/10">
-      This is a season match, so there is no per-match pot. Subscribers pay through the monthly
-      season invoice; other players and guests owe the session charges above.
-    </p>
-  );
+  return seasonMatch ? <SessionChargesSection matchId={matchId} /> : <AdminSection matchId={matchId} />;
 }
 
 /**
@@ -97,9 +84,6 @@ async function AdminSection({ matchId }: { matchId: number }) {
 
   return (
     <>
-      <p className="mt-1 text-sm text-neutral-500">
-        Track the pot, publish payment details, and mark who has paid.
-      </p>
       <PaymentsAdmin
         selectedMatchId={matchId}
         meta={safeMeta}

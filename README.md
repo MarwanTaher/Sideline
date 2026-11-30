@@ -110,17 +110,23 @@ Do not split PostgreSQL function bodies on semicolons or rerun older migrations
 over the later corrected views/functions.
 
 The branch now includes actual whole-bill receipts, exact credit allocations,
-refund requests/transfers, member-consented donations, held unmatched receipts,
-cash checkpoints, financial lock snapshots and durable match billing jobs.
-Admin Payments provides archived-season selection, season-scoped balances and
-a consolidated all-season PLN bank/cash reconciliation with distinct checkpoints.
-Unmatched money is
+admin-recorded credit refunds, held unmatched receipts, cash checkpoints,
+financial lock snapshots and durable match billing jobs. Players cannot request
+refunds or donate credit: unused credit comes off their next bill, and an admin
+can record a refund when someone leaves. Unmatched money is
 held outside available funds until assigned to whole bills or actually returned;
-it is not a partial-payment wallet. Refund requests reserve credit from automatic
-billing until resolved/cancelled.
+it is not a partial-payment wallet.
 
-Historical paid flags are not invented cash receipts. The old fund remains a
-separate surplus estimate. Audited corrections preview cash, member liability,
+Admin Payments has six tabs: **To do** (payments to confirm, overdue and unpaid,
+with a one-click prefilled "Received" form), **Matches**, **Season bills** (drafts
+to send, month view, still owed, MultiSport scans), **Money** (balances, unmatched
+transfers, member credit, recent movements, fixing mistakes, all-season bank
+check), **History** (admin-only searchable audit) and **Settings** (where players
+pay, prices, billing schedule). The player page shows one balance, bills to pay,
+credit, MultiSport reporting and paid history; it has no audit view.
+
+Historical paid flags are not invented cash receipts. The old fund surplus
+estimate is no longer shown. Audited corrections preview cash, member liability,
 pitch reserve and available-fund changes. Admins explicitly choose member recovery
 through a separate whole bill or absorption through the group fund. Incorrect
 receipt/refund records have linked reversals; real transfers must use the actual
@@ -134,9 +140,9 @@ record reversals remain blocked for reconciliation rather than invented recovery
 
 Facility review records app-approved versus vendor-accepted scans, the vendor
 bill, actual payments and reasoned variance resolution separately. Stale reviews
-cannot silently reduce a known vendor obligation. Searchable audit history has
-date/member/season filters and pagination; players only see their own facts, never
-unpublished draft changes. Admins configure next-month draft preparation on days
+cannot silently reduce a known vendor obligation. Admin history has
+date/member/season filters and pagination and never reaches players. Admins
+configure next-month draft preparation on days
 1-28 (default 25), independently of overdue reminders. Draft refresh preserves
 before/after pricing evidence; publication refuses already-past due dates.
 

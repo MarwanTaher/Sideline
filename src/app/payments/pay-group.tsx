@@ -6,17 +6,15 @@ import { paymentQrPayload } from "@/lib/payment-qr";
 import { formatOwed } from "@/lib/dues-summary";
 import { CopyButton, CopyField } from "@/components/ui/copy-field";
 import { FeedbackMessage } from "@/components/ui/banner";
+import { Badge } from "@/components/ui/badge";
 import PaymentQr from "@/app/season/payment-qr";
 import { declarePaymentsAction, type PayActionState } from "./actions";
 
 const INITIAL: PayActionState = { ok: false, message: "" };
 
-export type PayGroupLine = { key: string; title: string; detail: string; amount: string };
+export type PayGroupLine = { key: string; title: string; detail: string; amount: string; overdue?: boolean };
 
-/**
- * One payee on My payments: what goes to them, how to pay (copy fields, QR,
- * pay link), and one "I've paid" for all of it — or, once sent, an Undo.
- */
+/** One payee: what's owed, how to pay it, and one "I've paid" for all of it — or, once sent, an Undo. */
 export function PayGroup({
   title,
   lines,
@@ -38,7 +36,6 @@ export function PayGroup({
   owedByCurrency: Record<string, number>;
   /** PLN amount for the QR code. */
   amountMinor: number;
-  /** Already sent: show Undo instead of the payment details. */
   waiting: boolean;
   recipient?: string;
   account?: string;
@@ -46,7 +43,7 @@ export function PayGroup({
   note?: string;
   payLink?: string;
   reference: string;
-  /** Paid to a subscriber directly: there are no group account details. */
+  /** Paid to a teammate directly: there are no group account details. */
   directTo?: string;
 }) {
   const router = useRouter();
@@ -55,56 +52,55 @@ export function PayGroup({
     if (state.ok) router.refresh();
   }, [state, router]);
 
-  const hasDetails = Boolean(recipient || account || method || note);
+  const hasDetails = Boolean(recipient || account);
   const qr = account ? paymentQrPayload(account, recipient ?? "", reference, amountMinor) : null;
   const total = formatOwed(owedByCurrency);
 
   return (
-    <section
-      className={`rounded-2xl border p-4 ${
-        waiting
-          ? "border-sky-500/30 bg-sky-50/60 dark:bg-sky-950/20"
-          : "border-amber-500/30 bg-amber-50/60 dark:bg-amber-950/20"
-      }`}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <div className="flex items-center gap-2">
-          <p className="text-xl font-extrabold tabular-nums">{total}</p>
-          {!waiting && amountMinor > 0 ? (
-            <CopyButton value={(amountMinor / 100).toFixed(2)} label="amount" />
+    <section className="overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900">
+      <header className="flex items-center justify-between gap-3 px-4 pt-4">
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-semibold">{title}</h3>
+          {waiting ? (
+            <Badge tone="info" dot className="mt-1">Waiting for confirmation</Badge>
           ) : null}
         </div>
-      </div>
-      <ul className="mt-2 space-y-1 text-sm">
-        {lines.map((l) => (
-          <li key={l.key} className="flex items-baseline justify-between gap-3">
-            <span className="min-w-0">
-              <span className="font-medium">{l.title}</span>
-              {l.detail ? <span className="text-neutral-500"> · {l.detail}</span> : null}
-            </span>
-            {lines.length > 1 ? <span className="shrink-0 tabular-nums">{l.amount}</span> : null}
-          </li>
-        ))}
-      </ul>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <p className="text-2xl font-extrabold tabular-nums">{total}</p>
+          {!waiting && amountMinor > 0 ? <CopyButton value={(amountMinor / 100).toFixed(2)} label="amount" /> : null}
+        </div>
+      </header>
+
+      {lines.length > 1 || lines[0]?.detail ? (
+        <ul className="mt-2 space-y-1 px-4 text-sm">
+          {lines.map((l) => (
+            <li key={l.key} className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate">
+                {l.title}
+                {l.detail ? (
+                  <span className={l.overdue ? " text-red-600 dark:text-red-400" : " text-neutral-500"}> · {l.detail}</span>
+                ) : null}
+              </span>
+              {lines.length > 1 ? <span className="shrink-0 tabular-nums text-neutral-500">{l.amount}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {!waiting ? (
         directTo ? (
-          <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-300">
-            Pay {directTo} directly (cash or transfer), then mark it here so an admin can confirm.
+          <p className="mx-4 mt-3 rounded-xl bg-neutral-50 px-3 py-2 text-sm dark:bg-neutral-800/50">
+            Pay {directTo} directly, then tap <span className="font-medium">I&apos;ve paid</span>.
           </p>
         ) : hasDetails ? (
-          <div className="mt-3 rounded-xl border border-black/10 bg-white px-3 py-1 dark:border-white/10 dark:bg-neutral-900">
+          <div className="mx-4 mt-3 rounded-xl bg-neutral-50 px-3 py-1 dark:bg-neutral-800/50">
             <div className="divide-y divide-black/5 dark:divide-white/10">
-              {recipient ? <CopyField label="Recipient" value={recipient} /> : null}
-              {account ? <CopyField label="Account / number" value={account} /> : null}
-              <CopyField label="Reference" value={reference} />
+              {recipient ? <CopyField label="To" value={recipient} /> : null}
+              {account ? <CopyField label="Account" value={account} /> : null}
+              <CopyField label="Title" value={reference} />
             </div>
             {method || note ? (
-              <p className="mt-1 pb-1 text-xs text-neutral-500">
-                {method ? <span className="font-medium text-neutral-600 dark:text-neutral-300">Pay via {method}. </span> : null}
-                {note}
-              </p>
+              <p className="pb-2 text-xs text-neutral-500">{[method ? `Via ${method}` : "", note].filter(Boolean).join(" · ")}</p>
             ) : null}
             {qr ? (
               <div className="pb-2">
@@ -113,25 +109,24 @@ export function PayGroup({
             ) : null}
           </div>
         ) : (
-          <p className="mt-3 rounded-xl border border-dashed border-black/15 p-3 text-sm text-neutral-500 dark:border-white/15">
-            An admin hasn&apos;t added the transfer details yet.
+          <p className="mx-4 mt-3 rounded-xl border border-dashed border-black/15 p-3 text-sm text-neutral-500 dark:border-white/15">
+            Payment details coming soon.
           </p>
         )
       ) : null}
 
-      <form action={action} className="mt-3 space-y-2">
+      <form action={action} className="p-4">
         <input type="hidden" name="items" value={JSON.stringify(items)} />
         <input type="hidden" name="note" value={reference} />
         {waiting ? (
           <>
             <input type="hidden" name="undo" value="1" />
-            <p className="text-sm text-sky-900 dark:text-sky-200">✓ Sent — waiting for an admin to confirm.</p>
             <button
               type="submit"
               disabled={pending}
-              className="text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-700 disabled:opacity-50 dark:hover:text-neutral-200"
+              className="text-xs text-neutral-500 underline-offset-2 hover:underline disabled:opacity-50"
             >
-              {pending ? "Saving…" : "Not sent yet? Undo"}
+              {pending ? "Saving…" : "Haven't sent it yet? Undo"}
             </button>
           </>
         ) : (
@@ -141,21 +136,21 @@ export function PayGroup({
                 href={payLink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex flex-1 items-center justify-center rounded-xl border border-black/10 bg-white px-4 py-3 text-sm font-semibold transition hover:bg-neutral-50 dark:border-white/15 dark:bg-neutral-900"
+                className="flex flex-1 items-center justify-center rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold transition hover:bg-neutral-50 dark:border-white/15 dark:hover:bg-neutral-800"
               >
-                Open payment link ↗
+                Pay online ↗
               </a>
             ) : null}
             <button
               type="submit"
               disabled={pending}
-              className="flex flex-1 items-center justify-center rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+              className="flex flex-1 items-center justify-center rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-60"
             >
-              {pending ? "Saving…" : "I sent it"}
+              {pending ? "Saving…" : "I've paid"}
             </button>
           </div>
         )}
-        {state.message && !state.ok ? <FeedbackMessage ok={false} message={state.message} /> : null}
+        {state.message && !state.ok ? <FeedbackMessage ok={false} message={state.message} className="mt-2" /> : null}
       </form>
     </section>
   );
