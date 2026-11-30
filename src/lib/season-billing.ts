@@ -1,11 +1,26 @@
 import "server-only";
 import { z } from "zod";
 import { sqlClient } from "./db";
+import {
+  GENERATE_INVOICE_SQL,
+  CONFIRM_INVOICE_SQL,
+  REALLOCATE_CREDIT_SQL,
+  RELEASE_INVOICE_CREDIT_SQL,
+} from "./season-billing-sql";
 import { invoiceAmountMinor, roundUpToPlnMinor } from "./format-money";
-import { dueDateFor, playingDaysInPeriod } from "./season-calculations";
+import {
+  dueDateFor,
+  playingDaysInPeriod,
+  nextDraftPeriod,
+  seatCapGap,
+  splitBetween,
+  type SeatCapGap,
+  type SplitMode,
+} from "./season-calculations";
 
 export { formatMinor, invoiceAmountMinor, roundUpToPlnMinor } from "./format-money";
 export { dueDateFor, playingDaysInPeriod } from "./season-calculations";
+export type { SeatCapGap } from "./season-calculations";
 
 /**
  * Season billing — the monthly subscription from the winter contract.
@@ -21,6 +36,8 @@ export { dueDateFor, playingDaysInPeriod } from "./season-calculations";
  */
 
 export type Invoice = {
+  correctionMinor?: number;
+  draftBefore?: { playing_days: number; day_rate_minor: number; split_between: number; gross_minor: number; due_date: string } | null;
   id: number;
   seasonId: number;
   playerId: number;
@@ -47,9 +64,12 @@ export type Invoice = {
   note: string;
   /** Hidden by an admin: not shown to the player, reminded or chased. */
   hiddenAt: string | null;
+  /** P4.1: created by the monthly cron, waiting for an admin to publish (also hidden). */
+  isDraft: boolean;
 };
 
 type InvoiceRow = {
+  ledger_amount_minor?: number | null;
   id: number;
   season_id: number;
   player_id: number;
@@ -68,6 +88,7 @@ type InvoiceRow = {
   declared_note: string;
   note: string;
   hidden_at?: string | Date | null;
+  is_draft?: boolean | null;
 };
 
 function toIso(v: string | Date | null): string | null {
@@ -80,6 +101,7 @@ function toInvoice(r: InvoiceRow): Invoice {
   const credit = Number(r.credit_minor);
   const charged = roundUpToPlnMinor(gross);
   return {
+    correctionMinor: r.ledger_amount_minor==null ? 0 : Math.max(charged-credit-Number(r.ledger_amount_minor),0),
     id: Number(r.id),
     seasonId: Number(r.season_id),
     playerId: Number(r.player_id),
@@ -93,7 +115,7 @@ function toInvoice(r: InvoiceRow): Invoice {
     roundingMinor: charged - gross,
     creditMinor: credit,
     // A credit larger than the bill must never produce a negative charge.
-    totalMinor: Math.max(0, charged - credit),
+    totalMinor: r.ledger_amount_minor==null ? Math.max(0, charged-credit) : Number(r.ledger_amount_minor),
     dueDate: String(r.due_date),
     dueAtMs: (() => {
       const iso = toIso(r.due_at);
@@ -107,6 +129,7 @@ function toInvoice(r: InvoiceRow): Invoice {
     declaredNote: String(r.declared_note ?? ""),
     note: String(r.note ?? ""),
     hiddenAt: toIso(r.hidden_at ?? null),
+    isDraft: Boolean(r.is_draft),
   };
 }
 
@@ -117,6 +140,13 @@ export type SeasonRates = {
   guestRateMinor: number;
   extensionCostMinor: number;
   extensionMinExtra: number;
+  /** P2.6: split the monthly cost by seat cap (default) or active subscribers. */
+  splitMode: SplitMode;
+  /**
+   * Cutover for the new season rules (replacements pay the group, non-core
+   * scans reduce the fee): matches on or after this YYYY-MM-DD. Null = old rules.
+   */
+  newRulesFrom: string | null;
   ratesChangedAt: string | null;
 };
 
@@ -124,7 +154,7 @@ export async function getSeasonRates(seasonId: number): Promise<SeasonRates | nu
   const rows = (await sqlClient.query(
     `SELECT day_rate_minor, multisport_credit_minor, payment_due_day,
             guest_rate_minor, extension_cost_minor, extension_min_extra,
-            rates_changed_at
+            split_mode, new_rules_from, rates_changed_at
        FROM seasons WHERE id = $1`,
     [seasonId],
   )) as Array<Record<string, number | string | Date | null>>;
@@ -137,6 +167,8 @@ export async function getSeasonRates(seasonId: number): Promise<SeasonRates | nu
     guestRateMinor: Number(r.guest_rate_minor),
     extensionCostMinor: Number(r.extension_cost_minor),
     extensionMinExtra: Number(r.extension_min_extra),
+    splitMode: r.split_mode === "active" ? "active" : "cap",
+    newRulesFrom: r.new_rules_from == null ? null : String(r.new_rules_from),
     ratesChangedAt: toIso(r.rates_changed_at as string | Date | null),
   };
 }
@@ -152,7 +184,8 @@ export async function updateSeasonRates(
   const changed =
     "day_rate_minor IS DISTINCT FROM $1 OR multisport_credit_minor IS DISTINCT FROM $2 OR " +
     "payment_due_day IS DISTINCT FROM $3 OR guest_rate_minor IS DISTINCT FROM $4 OR " +
-    "extension_cost_minor IS DISTINCT FROM $5 OR extension_min_extra IS DISTINCT FROM $6";
+    "extension_cost_minor IS DISTINCT FROM $5 OR extension_min_extra IS DISTINCT FROM $6 OR " +
+    "split_mode IS DISTINCT FROM $8";
   await sqlClient.query(
     `UPDATE seasons
         SET day_rate_minor = $1,
@@ -161,6 +194,8 @@ export async function updateSeasonRates(
             guest_rate_minor = $4,
             extension_cost_minor = $5,
             extension_min_extra = $6,
+            split_mode = $8,
+            new_rules_from = $9,
             rates_changed_at = CASE WHEN ${changed}
               THEN CURRENT_TIMESTAMP ELSE rates_changed_at END,
             rates_confirmed_at = CASE WHEN ${changed} THEN CASE
@@ -175,6 +210,8 @@ export async function updateSeasonRates(
       rates.extensionCostMinor,
       rates.extensionMinExtra,
       seasonId,
+      rates.splitMode,
+      rates.newRulesFrom,
     ],
   );
 }
@@ -187,9 +224,10 @@ export async function listInvoices(
   period?: string,
 ): Promise<Invoice[]> {
   const rows = (await sqlClient.query(
-    `SELECT si.*, ${DUE_AT}, p.name
+    `SELECT si.*, ${DUE_AT}, p.name,d.amount_minor AS ledger_amount_minor
        FROM season_invoices si
        JOIN players p ON p.id = si.player_id
+       LEFT JOIN dues d ON d.due_key='invoice:'||si.id
       WHERE si.season_id = $1 AND ($2::text IS NULL OR si.period = $2)
       ORDER BY si.period DESC, p.name ASC`,
     [seasonId, period ?? null],
@@ -199,10 +237,12 @@ export async function listInvoices(
 
 export async function listOutstandingInvoices(seasonId: number): Promise<Invoice[]> {
   const rows = (await sqlClient.query(
-    `SELECT si.*, ${DUE_AT}, p.name
+    `SELECT si.*, ${DUE_AT}, p.name,d.amount_minor AS ledger_amount_minor
        FROM season_invoices si
        JOIN players p ON p.id = si.player_id
+       LEFT JOIN dues d ON d.due_key='invoice:'||si.id
       WHERE si.season_id = $1 AND si.paid_at IS NULL AND si.hidden_at IS NULL
+        AND COALESCE(d.status,'open')<>'confirmed'
         AND si.credit_minor < CEIL(si.gross_minor::numeric / 100) * 100
       ORDER BY si.due_date ASC, p.name ASC`,
     [seasonId],
@@ -221,12 +261,14 @@ export async function listWithdrawnWithOpenInvoices(
   seasonId: number,
 ): Promise<WithdrawnInvoiceWarning[]> {
   const rows = (await sqlClient.query(
-    `SELECT si.player_id, p.name, si.period, si.gross_minor, si.credit_minor
+    `SELECT si.player_id, p.name, si.period, si.gross_minor, si.credit_minor,d.amount_minor AS ledger_amount_minor
        FROM season_invoices si
        JOIN season_subscriptions ss
          ON ss.season_id = si.season_id AND ss.player_id = si.player_id
        JOIN players p ON p.id = si.player_id
+       LEFT JOIN dues d ON d.due_key='invoice:'||si.id
       WHERE si.season_id = $1 AND ss.status = 'withdrawn' AND si.paid_at IS NULL
+        AND COALESCE(d.status,'open')<>'confirmed'
         AND si.hidden_at IS NULL
         AND si.credit_minor < CEIL(si.gross_minor::numeric / 100) * 100
       ORDER BY si.due_date ASC, p.name ASC`,
@@ -237,15 +279,16 @@ export async function listWithdrawnWithOpenInvoices(
     period: string;
     gross_minor: number;
     credit_minor: number;
+    ledger_amount_minor: number | null;
   }>;
   return rows.map((row) => ({
     playerId: Number(row.player_id),
     name: String(row.name),
     period: String(row.period),
-    totalMinor: Math.max(
+    totalMinor: row.ledger_amount_minor==null ? Math.max(
       0,
       roundUpToPlnMinor(Number(row.gross_minor)) - Number(row.credit_minor),
-    ),
+    ) : Number(row.ledger_amount_minor),
   }));
 }
 
@@ -338,9 +381,10 @@ export async function listPlayerInvoices(
   playerId: number,
 ): Promise<Invoice[]> {
   const rows = (await sqlClient.query(
-    `SELECT si.*, ${DUE_AT}, p.name
+    `SELECT si.*, ${DUE_AT}, p.name,d.amount_minor AS ledger_amount_minor
        FROM season_invoices si
        JOIN players p ON p.id = si.player_id
+       LEFT JOIN dues d ON d.due_key='invoice:'||si.id
       WHERE si.season_id = $1 AND si.player_id = $2 AND si.hidden_at IS NULL
       ORDER BY si.period DESC`,
     [seasonId, playerId],
@@ -451,12 +495,7 @@ export async function declareAllInvoicesPaid(
 export async function setInvoiceHidden(invoiceId: number, hidden: boolean): Promise<void> {
   if (hidden) {
     await sqlClient.transaction([
-      sqlClient.query(
-        `UPDATE multisport_scans SET applied_invoice_id = NULL
-          WHERE applied_invoice_id = $1::int
-            AND EXISTS (SELECT 1 FROM season_invoices WHERE id = $1::int AND paid_at IS NULL)`,
-        [invoiceId],
-      ),
+      ...RELEASE_INVOICE_CREDIT_SQL.map((statement) => sqlClient.query(statement, [invoiceId])),
       sqlClient.query(
         `UPDATE season_invoices
             SET hidden_at = CURRENT_TIMESTAMP,
@@ -468,7 +507,7 @@ export async function setInvoiceHidden(invoiceId: number, hidden: boolean): Prom
     return;
   }
   await sqlClient.transaction([
-    sqlClient.query(`UPDATE season_invoices SET hidden_at = NULL WHERE id = $1::int`, [invoiceId]),
+    sqlClient.query(`UPDATE season_invoices SET hidden_at = NULL, is_draft = false WHERE id = $1::int`, [invoiceId]),
     ...reallocateCreditQueries(invoiceId),
   ]);
 }
@@ -489,6 +528,57 @@ export type GenerateResult = {
   amountMinor: number;
 };
 
+/** Playing days billed for a month, following the season's match automation. */
+async function seasonPlayingDays(
+  seasonId: number,
+  season: { start_date: string; end_date: string | null },
+  period: string,
+): Promise<number> {
+  const configs = await sqlClient.query(`SELECT weekday,scheduled_dates FROM season_match_automation WHERE season_id=$1 AND (enabled OR activated_at IS NOT NULL)`, [seasonId]);
+  const waived = configs.length ? await sqlClient.query(`SELECT local_date::text AS date FROM season_match_occurrences WHERE season_id=$1 AND waive_cost`, [seasonId]) : [];
+  return playingDaysInPeriod(
+    period,
+    String(season.start_date),
+    season.end_date == null ? null : String(season.end_date),
+    configs.length ? { weekday: Number(configs[0].weekday), waivedDates: waived.map((row) => String(row.date)),
+      scheduledDates: configs[0].scheduled_dates == null ? undefined : z.array(z.string()).parse(configs[0].scheduled_dates) } : undefined,
+  );
+}
+
+/**
+ * Seat-cap gap for a month (decision 5): how much of the pitch cost the
+ * active subscribers' invoices leave uncovered. Null when every seat is taken.
+ */
+export async function getSeatCapGap(
+  seasonId: number,
+  period: string,
+): Promise<SeatCapGap | null> {
+  const rows = (await sqlClient.query(
+    `SELECT s.start_date, s.end_date, s.subscriber_cap, s.day_rate_minor, s.split_mode,
+            (SELECT COUNT(*) FROM season_subscriptions ss
+              WHERE ss.season_id = s.id AND ss.status = 'active')::int AS active
+       FROM seasons s WHERE s.id = $1`,
+    [seasonId],
+  )) as Array<{
+    start_date: string;
+    end_date: string | null;
+    subscriber_cap: number;
+    day_rate_minor: number;
+    split_mode: string;
+    active: number;
+  }>;
+  const season = rows[0];
+  // Splitting between active subscribers leaves no seat-cap gap.
+  if (!season || season.split_mode === "active") return null;
+  return seatCapGap({
+    period,
+    subscriberCap: Number(season.subscriber_cap),
+    activeSubscribers: Number(season.active),
+    playingDays: await seasonPlayingDays(seasonId, season, period),
+    dayRateMinor: Number(season.day_rate_minor),
+  });
+}
+
 /**
  * Raise the month's bills for every active subscriber.
  *
@@ -498,18 +588,31 @@ export type GenerateResult = {
  * scans from any earlier match, which is what "deducted from the next bill"
  * means in practice.
  */
+/**
+ * Raise a month's invoices for every active subscriber (existing ones are
+ * skipped). With `draft` (P4.1, the monthly cron) they are created hidden,
+ * marked is_draft and without credit; publishDraftInvoices applies credit and
+ * shows them to players.
+ */
 export async function generateInvoices(
   seasonId: number,
   period: string,
+  opts: { draft?: boolean } = {},
 ): Promise<GenerateResult> {
+  const draft = opts.draft !== false;
+  if (!draft) throw new Error("Prepare draft invoices, review the refreshed preview, then publish.");
   const seasonRows = (await sqlClient.query(
-    `SELECT start_date, end_date, subscriber_cap, day_rate_minor, payment_due_day
+    `SELECT start_date, end_date, subscriber_cap, day_rate_minor, payment_due_day, split_mode,
+            (SELECT COUNT(*) FROM season_subscriptions ss
+              WHERE ss.season_id = seasons.id AND ss.status = 'active')::int AS active
        FROM seasons WHERE id = $1`,
     [seasonId],
   )) as Array<{
     start_date: string;
     end_date: string | null;
     subscriber_cap: number;
+    split_mode: string;
+    active: number;
     day_rate_minor: number;
     payment_due_day: number;
   }>;
@@ -518,18 +621,14 @@ export async function generateInvoices(
   }
   const season = seasonRows[0];
 
-  const configs = await sqlClient.query(`SELECT weekday,scheduled_dates FROM season_match_automation WHERE season_id=$1 AND (enabled OR activated_at IS NOT NULL)`, [seasonId]);
-  const waived = configs.length ? await sqlClient.query(`SELECT local_date::text AS date FROM season_match_occurrences WHERE season_id=$1 AND waive_cost`, [seasonId]) : [];
-  const playingDays = playingDaysInPeriod(
-    period,
-    String(season.start_date),
-    season.end_date == null ? null : String(season.end_date),
-    configs.length ? { weekday: Number(configs[0].weekday), waivedDates: waived.map((row) => String(row.date)),
-      scheduledDates: configs[0].scheduled_dates == null ? undefined : z.array(z.string()).parse(configs[0].scheduled_dates) } : undefined,
+  const playingDays = await seasonPlayingDays(seasonId, season, period);
+  const split = splitBetween(
+    season.split_mode === "active" ? "active" : "cap",
+    Number(season.subscriber_cap),
+    Number(season.active),
   );
-  const splitBetween = Number(season.subscriber_cap);
   const dayRate = Number(season.day_rate_minor);
-  const gross = invoiceAmountMinor(playingDays, dayRate, splitBetween);
+  const gross = invoiceAmountMinor(playingDays, dayRate, split);
   const dueDate = dueDateFor(period, Number(season.payment_due_day));
 
   const subscribers = (await sqlClient.query(
@@ -544,51 +643,18 @@ export async function generateInvoices(
       // Credits are used in scan order only while they fit the bill; the rest
       // stays approved and comes off a later bill instead of being lost.
       // Locked before ranking (FOR UPDATE cannot sit next to a window function).
-      `WITH available_credit AS MATERIALIZED (
-         SELECT id, credit_minor
-           FROM multisport_scans
-          WHERE player_id = $2 AND status = 'approved'
-            AND applied_invoice_id IS NULL AND settled_at IS NULL
-          ORDER BY id
-          FOR UPDATE
-       ),
-       fitting_credit AS (
-         SELECT id, credit_minor
-           FROM (SELECT id, credit_minor,
-                        SUM(credit_minor) OVER (ORDER BY id) AS running
-                   FROM available_credit) ranked
-          WHERE running <= $9::int
-       ),
-       credit AS (
-         SELECT COALESCE(SUM(credit_minor), 0)::int AS amount
-           FROM fitting_credit
-       ),
-       inserted AS (
-         INSERT INTO season_invoices
-           (season_id, player_id, period, playing_days, day_rate_minor,
-            split_between, gross_minor, credit_minor, due_date)
-         SELECT $1, $2, $3, $4, $5, $6, $7, credit.amount, $8 FROM credit
-         ON CONFLICT (season_id, player_id, period) DO NOTHING
-         RETURNING id
-       ),
-       applied AS (
-         UPDATE multisport_scans
-            SET applied_invoice_id = (SELECT id FROM inserted)
-          WHERE id IN (SELECT id FROM fitting_credit)
-            AND EXISTS (SELECT 1 FROM inserted)
-         RETURNING id
-       )
-       SELECT id FROM inserted`,
+      GENERATE_INVOICE_SQL,
       [
         seasonId,
         Number(subscriber.player_id),
         period,
         playingDays,
         dayRate,
-        splitBetween,
+        split,
         gross,
         dueDate,
         roundUpToPlnMinor(gross),
+        draft,
       ],
     ),
   );
@@ -601,11 +667,43 @@ export async function generateInvoices(
   return { created, skipped, playingDays, amountMinor: gross };
 }
 
-export async function setInvoicePaid(invoiceId: number, paid: boolean): Promise<void> {
-  await sqlClient.query(
-    `UPDATE season_invoices SET paid_at = ${paid ? "CURRENT_TIMESTAMP" : "NULL"} WHERE id = $1`,
+export async function refreshInvoiceDrafts(seasonId: number, period: string,dueDate?: string,actor = "Billing service"): Promise<void> {
+  const rows = await sqlClient.query(`SELECT s.start_date,s.end_date,s.day_rate_minor,s.subscriber_cap,s.split_mode,
+    s.payment_due_day,(SELECT COUNT(*) FROM season_subscriptions WHERE season_id=s.id AND status='active')::int AS active
+    FROM seasons s WHERE s.id=$1`,[seasonId]);
+  const season = rows[0];
+  if (!season) throw new Error("Season not found.");
+  const days = await seasonPlayingDays(seasonId,{ start_date: String(season.start_date),end_date: season.end_date == null ? null : String(season.end_date) },period);
+  const split = splitBetween(season.split_mode === "active" ? "active" : "cap",Number(season.subscriber_cap),Number(season.active));
+  await sqlClient.transaction([
+    sqlClient.query("SELECT set_config('sideline.billing_actor',$1,true)",[actor]),
+    sqlClient.query(`DELETE FROM season_invoices si WHERE season_id=$1 AND period=$2 AND is_draft
+      AND NOT EXISTS(SELECT 1 FROM season_subscriptions ss WHERE ss.season_id=si.season_id AND ss.player_id=si.player_id AND ss.status='active')`,[seasonId,period]),
+    sqlClient.query(`UPDATE season_invoices SET playing_days=$3,day_rate_minor=$4,split_between=$5,
+      gross_minor=ROUND($3::numeric*$4/GREATEST($5,1)),due_date=COALESCE($6,due_date)
+      WHERE season_id=$1 AND period=$2 AND is_draft`,
+      [seasonId,period,days,Number(season.day_rate_minor),split,dueDate ?? null]),
+  ]);
+}
+
+/**
+ * Admin rejects a player's "I've sent it" (the money never arrived): the bill
+ * goes back to open. Confirmed bills are left alone.
+ */
+export async function clearInvoiceDeclaration(invoiceId: number): Promise<boolean> {
+  const rows = (await sqlClient.query(
+    `UPDATE season_invoices SET declared_paid_at = NULL, declared_note = ''
+      WHERE id = $1 AND paid_at IS NULL AND declared_paid_at IS NOT NULL
+      RETURNING id`,
     [invoiceId],
-  );
+  )) as Array<{ id: number }>;
+  return rows.length > 0;
+}
+
+export async function setInvoicePaid(invoiceId: number, paid: boolean): Promise<boolean> {
+  if (!paid) throw new Error("Confirmed receipts require a reviewed correction, not an unpaid toggle.");
+  const rows = await sqlClient.query(CONFIRM_INVOICE_SQL, [invoiceId]);
+  return rows.length > 0;
 }
 
 export async function confirmDeclaredInvoices(
@@ -644,61 +742,14 @@ export async function setInvoicePlayingDays(
 }
 
 /**
- * Re-fit MultiSport credit to an unpaid, visible bill after its amount changed:
- * credit that no longer fits goes back for a later bill, and waiting credit
- * that now fits is used. Paid bills are a closed record and are left alone.
+ * Re-fit credit to an unpaid, visible bill after its amount changed: credit
+ * that no longer fits goes back for a later bill, and waiting credit that
+ * now fits is used. MultiSport scans come first, then replacement credits
+ * (P2.1), each oldest first. Paid bills are a closed record and are left
+ * alone. Statements run in order inside the caller's transaction.
  */
-function reallocateCreditQueries(invoiceId: number) {
-  return [
-    sqlClient.query(
-      `WITH inv AS (
-         SELECT CEIL(gross_minor::numeric / 100) * 100 AS charged
-           FROM season_invoices WHERE id = $1::int AND paid_at IS NULL
-       ),
-       ranked AS (
-         SELECT id, SUM(credit_minor) OVER (ORDER BY id) AS running
-           FROM multisport_scans WHERE applied_invoice_id = $1::int
-       )
-       UPDATE multisport_scans SET applied_invoice_id = NULL
-        WHERE id IN (SELECT r.id FROM ranked r, inv WHERE r.running > inv.charged)`,
-      [invoiceId],
-    ),
-    sqlClient.query(
-      `WITH inv AS (
-         SELECT id, player_id, CEIL(gross_minor::numeric / 100) * 100 AS charged
-           FROM season_invoices
-          WHERE id = $1::int AND paid_at IS NULL AND hidden_at IS NULL
-       ),
-       used AS (
-         SELECT COALESCE(SUM(credit_minor), 0) AS amount
-           FROM multisport_scans WHERE applied_invoice_id = $1::int
-       ),
-       available AS MATERIALIZED (
-         SELECT ms.id, ms.credit_minor
-           FROM multisport_scans ms
-           JOIN inv ON inv.player_id = ms.player_id
-          WHERE ms.status = 'approved' AND ms.applied_invoice_id IS NULL
-            AND ms.settled_at IS NULL
-          ORDER BY ms.id
-          FOR UPDATE OF ms
-       ),
-       ranked AS (
-         SELECT id, SUM(credit_minor) OVER (ORDER BY id) AS running FROM available
-       )
-       UPDATE multisport_scans SET applied_invoice_id = $1::int
-        WHERE id IN (
-          SELECT r.id FROM ranked r, inv, used WHERE used.amount + r.running <= inv.charged
-        )`,
-      [invoiceId],
-    ),
-    sqlClient.query(
-      `UPDATE season_invoices
-          SET credit_minor = (SELECT COALESCE(SUM(credit_minor), 0)::int
-                                FROM multisport_scans WHERE applied_invoice_id = $1::int)
-        WHERE id = $1::int AND paid_at IS NULL`,
-      [invoiceId],
-    ),
-  ];
+export function reallocateCreditQueries(invoiceId: number) {
+  return REALLOCATE_CREDIT_SQL.map((statement) => sqlClient.query(statement, [invoiceId]));
 }
 
 export async function deleteInvoice(invoiceId: number): Promise<void> {
@@ -706,6 +757,10 @@ export async function deleteInvoice(invoiceId: number): Promise<void> {
   await sqlClient.transaction([
     sqlClient.query(
       `UPDATE multisport_scans SET applied_invoice_id = NULL WHERE applied_invoice_id = $1`,
+      [invoiceId],
+    ),
+    sqlClient.query(
+      `UPDATE season_credits SET applied_invoice_id = NULL WHERE applied_invoice_id = $1`,
       [invoiceId],
     ),
     sqlClient.query(`DELETE FROM season_invoices WHERE id = $1`, [invoiceId]),
@@ -726,7 +781,6 @@ export type SeasonBillingSummary = {
 
 // Charged = gross rounded up to a whole PLN; payable = charged less credits.
 const CHARGED = `(CEIL(gross_minor::numeric / 100) * 100)`;
-const PAYABLE = `GREATEST(${CHARGED} - credit_minor, 0)`;
 const ROUNDING = `(${CHARGED} - gross_minor)`;
 
 export async function getBillingSummary(
@@ -735,12 +789,15 @@ export async function getBillingSummary(
 ): Promise<SeasonBillingSummary> {
   const rows = (await sqlClient.query(
     `SELECT COUNT(*)::int AS invoices,
-            COUNT(paid_at)::int AS paid,
-            COALESCE(SUM(${PAYABLE}), 0)::int AS due,
-            COALESCE(SUM(CASE WHEN paid_at IS NOT NULL THEN ${PAYABLE} ELSE 0 END), 0)::int AS collected,
+            COUNT(*) FILTER(WHERE d.status='confirmed')::int AS paid,
+            COALESCE(SUM(CASE WHEN d.status<>'confirmed' THEN d.amount_minor ELSE 0 END), 0)::int AS due,
+            COALESCE(SUM(CASE WHEN reversal.operation_key IS NULL THEN receipt.amount_minor ELSE 0 END), 0)::int AS collected,
             COALESCE(SUM(${ROUNDING}), 0)::int AS rounding,
             COALESCE(SUM(CASE WHEN paid_at IS NOT NULL THEN ${ROUNDING} ELSE 0 END), 0)::int AS rounding_collected
-       FROM season_invoices WHERE season_id = $1 AND period = $2`,
+       FROM season_invoices si LEFT JOIN dues d ON d.due_key='invoice:'||si.id
+       LEFT JOIN payment_receipt_lines receipt ON receipt.due_key=d.due_key
+       LEFT JOIN payment_cash_events reversal ON reversal.reverses=receipt.operation_key
+       WHERE si.season_id = $1 AND si.period = $2`,
     [seasonId, period],
   )) as Array<{
     invoices: number;
@@ -802,4 +859,55 @@ export async function getRoundingLedger(seasonId: number): Promise<{
     totalMinor: lines.reduce((sum, l) => sum + l.roundingMinor, 0),
     collectedMinor: lines.reduce((sum, l) => sum + l.collectedMinor, 0),
   };
+}
+
+/**
+ * P4.1: publish a month's draft invoices: show them to players and fit their
+ * credit (scans, then replacement credits), exactly as un-hiding does.
+ * Returns how many were published.
+ */
+export async function publishDraftInvoices(seasonId: number, period: string, preview: Array<{ id: number; credit: number; gross: number; due: string }>): Promise<number> {
+  const seasons = await sqlClient.query(`SELECT s.start_date,s.end_date,s.day_rate_minor,s.subscriber_cap,s.split_mode,
+    s.payment_due_day,(SELECT COUNT(*) FROM season_subscriptions WHERE season_id=s.id AND status='active')::int AS active
+    FROM seasons s WHERE s.id=$1`,[seasonId]);
+  const season = seasons[0];
+  if (!season) throw new Error("Season not found.");
+  const days = await seasonPlayingDays(seasonId,{ start_date: String(season.start_date),end_date: season.end_date == null ? null : String(season.end_date) },period);
+  const split = splitBetween(season.split_mode === "active" ? "active" : "cap",Number(season.subscriber_cap),Number(season.active));
+  const drafts = (await sqlClient.query(
+    `SELECT id FROM season_invoices WHERE season_id = $1 AND period = $2 AND is_draft = true ORDER BY id`,
+    [seasonId, period],
+  )) as Array<{ id: number }>;
+  if (preview.length!==drafts.length || new Set(preview.map((item) => item.id)).size!==drafts.length
+    || drafts.some((draft) => !preview.some((item) => item.id===draft.id))) throw new Error("Draft membership changed. Refresh and review before publishing.");
+  if (drafts.length) await sqlClient.transaction(drafts.map(({ id }) => sqlClient.query(
+    "SELECT sideline_publish_reviewed_invoice($1,$2,$3,$4,$5,$6,$7,$8)",
+    [id,days,Number(season.day_rate_minor),split,preview.find((item) => item.id===id)!.due,"admin publication",
+      preview.find((item) => item.id===id)!.credit,preview.find((item) => item.id===id)!.gross])));
+  return drafts.length;
+}
+
+/**
+ * Daily cron: from the configured day, draft next month's invoices for every
+ * active subscription season. Safe to re-run: existing invoices (drafts or
+ * published) are skipped. Returns what was created per season.
+ */
+export async function createMonthlyDraftInvoices(
+  today: string,
+): Promise<Array<{ seasonId: number; period: string; created: number }>> {
+  const config = await sqlClient.query("SELECT value FROM app_settings WHERE key='payment_monthly_draft_day'");
+  const draftDay = config[0]?.value == null ? 25 : Number(config[0].value);
+  if (!Number.isInteger(draftDay) || draftDay<1 || draftDay>28) throw new Error("Monthly draft day must be between 1 and 28.");
+  const seasons = (await sqlClient.query(
+    `SELECT id, start_date, end_date FROM seasons
+      WHERE subscription_enabled = true AND status = 'active'`,
+  )) as Array<{ id: number; start_date: string; end_date: string | null }>;
+  const out: Array<{ seasonId: number; period: string; created: number }> = [];
+  for (const s of seasons) {
+    const period = nextDraftPeriod(today, String(s.start_date), s.end_date == null ? null : String(s.end_date),draftDay);
+    if (!period) continue;
+    const result = await generateInvoices(Number(s.id), period, { draft: true });
+    out.push({ seasonId: Number(s.id), period, created: result.created });
+  }
+  return out;
 }

@@ -1,6 +1,7 @@
 import { sqlClient } from "@/lib/db";
 import { notify } from "@/lib/push";
 import { deleteGuestsForMatch } from "@/lib/guests";
+import { processPaymentBilling } from "@/lib/payment-billing";
 import { syncAchievements } from "@/lib/achievements";
 import { generateMatchMoments } from "@/lib/moments";
 import { getMatchDigest } from "@/lib/match-digest";
@@ -8,6 +9,7 @@ import { digestPushBody } from "@/lib/digest-push";
 import { logAppError } from "@/lib/error-log";
 import { generateNextAutomatedMatch, processMatchAutomation } from "./match-automation";
 import { publicSignupSql } from "./availability-policy-sql";
+import { PREV_PAYMENT_DETAILS_SQL } from "./payments-sql";
 import { getAutomation } from "./match-automation";
 import { calendarDates, occurrenceTimes } from "./match-recurrence";
 import { getSubscriptionSeason } from "./season-subscriptions";
@@ -169,14 +171,21 @@ export async function getMatchAdmin(matchId: number): Promise<MatchAdmin | null>
 export async function createMatch(input: CreateMatchInput): Promise<number> {
   const [rows] = (await sqlClient.transaction([
     sqlClient.query(
-      `WITH created AS (
+      `WITH prev_payment AS (${PREV_PAYMENT_DETAILS_SQL}),
+       created AS (
          INSERT INTO matches
            (played_on, match_time, kickoff_at, num_teams, team_size, total_payment,
             stats_scoring_enabled, status, location_name, location_lat, location_lng,
-            venue, season_id, payment_currency)
+            venue, season_id, payment_currency,
+            payment_name, payment_mobile, payment_method, payment_note, pay_link)
          VALUES ($1, $2, ${KICKOFF_FROM_LOCAL}, $3, 0, 0, $4, 'open',
                  $5, $6, $7, $8, $9,
-                 COALESCE((SELECT payment_currency FROM matches ORDER BY id DESC LIMIT 1), 'PLN'))
+                 COALESCE((SELECT payment_currency FROM matches ORDER BY id DESC LIMIT 1), 'PLN'),
+                 COALESCE((SELECT payment_name FROM prev_payment), ''),
+                 COALESCE((SELECT payment_mobile FROM prev_payment), ''),
+                 COALESCE((SELECT payment_method FROM prev_payment), ''),
+                 COALESCE((SELECT payment_note FROM prev_payment), ''),
+                 COALESCE((SELECT pay_link FROM prev_payment), ''))
          RETURNING id
        ),
        auto_in AS (
@@ -367,9 +376,13 @@ export async function setMatchdayStatus(
       RETURNING id`,
     [status, matchId],
   );
-  if (updated.length === 0) return;
+  if (updated.length === 0) {
+    if (status === "closed") await processPaymentBilling(matchId);
+    return;
+  }
 
-  if (status === "closed") {
+  if (status === "closed" && !(await sqlClient.query(
+    "SELECT 1 FROM matches m JOIN seasons s ON s.id=m.season_id WHERE m.id=$1 AND s.subscription_enabled",[matchId])).length) {
     let generationFailed = false;
     const occurrence = await sqlClient.query(`SELECT season_id FROM season_match_occurrences WHERE match_id=$1`, [matchId]);
     if (occurrence.length) {
@@ -379,8 +392,17 @@ export async function setMatchdayStatus(
         generationFailed = true;
       }
     }
+    // P4.2: settle who owes for the session as the matchday closes, before
+    // guests are cleared (charged guests are kept).
+    try {
+      await processPaymentBilling(matchId);
+    } catch (err) {
+      await logAppError(err, "matches.close-sync-charges");
+    }
     // Guests are temporary — remove them when the matchday is closed.
-    await deleteGuestsForMatch(matchId);
+    if (!(await sqlClient.query("SELECT 1 FROM payment_billing_jobs WHERE match_id=$1",[matchId])).length) {
+      await deleteGuestsForMatch(matchId);
+    }
     // Snapshot the leaderboard and pull people back with "results are in" +
     // personalised rating-change nudges. Never let push/snapshot failures
     // block the status change.

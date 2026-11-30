@@ -9,9 +9,12 @@ import { kickoffAtSql } from "@/lib/kickoff-sql";
 import { AVAILABILITY_LOCK_MS, formatDuration, kickoffMs } from "@/lib/match-schedule";
 import { getWaitlist } from "@/lib/availability";
 import { isAvailabilityLockPushDue } from "@/lib/reminder-scheduling";
-import { sendSeasonPaymentReminders } from "@/lib/season-reminders";
+import { sendPaymentReminders } from "@/lib/season-reminders";
+import { createMonthlyDraftInvoices } from "@/lib/season-billing";
+import { clubToday } from "@/lib/dues-summary";
 import { logAppError } from "@/lib/error-log";
 import { processMatchAutomation } from "@/lib/match-automation";
+import { captureDuePaymentSnapshots, processPaymentBilling } from "@/lib/payment-billing";
 
 /**
  * Scheduled nudges. Everything else in the app fires because an admin pressed a
@@ -51,6 +54,8 @@ export async function GET(request: Request) {
 
   const now = Date.now();
   const automation = await processMatchAutomation();
+  await captureDuePaymentSnapshots();
+  await processPaymentBilling();
   const sent: string[] = [];
   const locked: string[] = [];
 
@@ -228,14 +233,23 @@ export async function GET(request: Request) {
 
   let seasonReminders = { checked: 0, notified: 0, failed: 0 };
   try {
-    seasonReminders = await sendSeasonPaymentReminders(new Date(now));
+    seasonReminders = await sendPaymentReminders(new Date(now));
   } catch (error) {
     seasonReminders.failed = 1;
     await logAppError(error, "cron.reminders.season-payments");
   }
 
+  // P4.1: from the 25th, next month's invoices are drafted for the admin to publish.
+  let draftInvoices: Array<{ seasonId: number; period: string; created: number }> = [];
+  try {
+    draftInvoices = await createMonthlyDraftInvoices(clubToday(new Date(now)));
+  } catch (error) {
+    await logAppError(error, "cron.reminders.draft-invoices");
+  }
+
   return NextResponse.json({
     ok: true,
+    draftInvoices,
     checked: matches.length,
     sent,
     locked,

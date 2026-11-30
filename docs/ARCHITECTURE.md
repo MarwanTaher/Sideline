@@ -184,9 +184,55 @@ PGlite tests execute the migration in isolated memory without deployment writes.
 | Teams & play | `draft`, `matchday`, `results` | match_players, match_rounds, round_goals, match_scorekeepers, admin_tab_locks |
 | Rating | `voting`, `vote-admin`, `stats`, `scoring`, `scoring-config`, `score-breakdown`, `leaderboard`, `score-snapshots` | votes, vote_skips, vote_audit, stats, player_stats_submissions, player_goals_claims, legacy_* |
 | Recognition | `awards`, `achievements`, `motm`, `kudos`, `reactions`, `chemistry`, `player-trends` | award_overrides, player_achievements, match_motm_votes, player_kudos, match_reactions |
-| Money | `payments`, `seasons`, `season-subscriptions`, `season-billing`, `season-scans`, `season-fund`, `multisport` | payments, seasons, season_subscriptions, season_invoices, multisport_scans, guest_charges, fund_adjustments |
+| Money | `payments`, `seasons`, `season-subscriptions`, `season-billing`, `season-scans`, `season-fund`, `multisport`, `dues` | payments, seasons, season_subscriptions, season_invoices, multisport_scans, guest_charges, season_credits, matchday_settlements, fund_adjustments; ledger `dues` + `fund_entries` (0039, trigger-maintained — see docs/PAYMENTS_REVIEW.md §9.9) |
 | Messaging | `push`, `notification-types`, `match-digest` | push_subscriptions, push_preferences |
 | Config | `feature-settings` | app_settings |
+
+### Payment redesign (local, release-gated)
+
+Migrations 0048-0051 build on the single-group 0038/0039 payment milestone;
+they are not the separate platform migrations. `dues` remains the operational
+read model. `payment-accounting` uses immutable actual cash events, whole-bill
+receipt lines, exact credit uses, member-consented donations and timestamped cash
+checkpoints. Unmatched receipts stay held until an actual return or exact
+whole-bill allocation; allocation does not create cash a second time.
+The old `fund_entries` projection remains labeled legacy surplus, not actual cash.
+
+Complex mutations run in bounded PostgreSQL functions with deterministic source
+locks and a shared financial advisory lock, compatible with Neon HTTP batching.
+`payment-billing` processes durable jobs inserted atomically when a matchday
+closes. Attendance BEFORE triggers capture the old squad on the first post-lock
+mutation; the maintenance cron also captures due snapshots and retries failed
+jobs. Financial participant/rule snapshots retain no-shows and guest host-payers.
+Admin corrections for late additions and waivers require reasons and audit rows.
+
+`payment-corrections` binds an admin decision to an exact impact preview. Unused
+credit is voided with an immutable allocation; consumed benefit becomes a separate
+recoverable bill only after explicit admin confirmation, or is absorbed by the fund.
+Receipt/refund record reversals keep original allocations and paid source history.
+Unpaid issued bills use `payment_bill_offsets`, preserving original pricing while
+reducing current dues before restoring any evidenced consumed credit.
+`sideline_base_dues_source` retains the reused source rules; the operational
+`sideline_dues_source` overlays reviewed offsets. Never replay older view migrations
+over this wrapper.
+
+Facility acceptance/variance reviews are append-only and bind to the booking and
+approved scan set. A stale review reserves the greater of its known vendor bill
+and current unwaived contract expectation; it cannot erase an outstanding invoice.
+Actual vendor transfers remain independent cash events. Serialized reviews and
+checkpoints use identity ordering, not transaction-start timestamps, for "latest".
+
+The workspace provides selected-season cards and separate consolidated all-season
+PLN reconciliation, including archived liabilities and non-season cash. Opening
+funds must not duplicate carryover. Bank checkpoints capture the combined ledger
+position atomically. `sideline_payment_audit` supports paginated/date/member/source
+drill-down; player reads force authenticated ownership and exclude private draft
+changes. Draft changes retain before/after evidence and publishing rejects past
+deadlines. Daily draft preparation uses the configurable `payment_monthly_draft_day`
+(1-28, default 25).
+
+See [the implementation status and outstanding release gates](PAYMENTS_REDESIGN_PLAN.md).
+No payment migration or deployment is authorized by implementation alone.
 
 ## 6. Data model
 

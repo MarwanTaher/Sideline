@@ -143,9 +143,10 @@ reflect the deployed baseline. **Local / Preview verified** items still need rel
 
 | ID | Requirement | Pri | Status |
 |---|---|---|---|
-| FR-PAY-1 | Admin tracks per-match payments per player (paid / unpaid). | S | Done |
-| FR-PAY-3 | Admin picks the currency per match (new matches inherit the last one). Players see one amount, Copy buttons for recipient, account, amount and reference, and a pay button that turns into a disabled "✓ Paid" once settled. | S | Local / Preview verified |
-| FR-PAY-2 | Guest/session charges per match. | S | Done |
+| FR-PAY-1 | Admin tracks per-match payments per player (paid / unpaid). The pot applies to normal matches only: on season matches (`matches.season_id` linked to a subscription season) it is hidden for admins and players, cannot be opened or edited, and is excluded from reminders and the all-matches change total. **Finalize cost** snapshots the per-head share so later roster changes no longer change it (saving a new total or Unlock lets it follow the roster again); players' "I've paid" stays trusted. | S | Done |
+| FR-PAY-3 | Admin picks the currency per match (new matches inherit the last one, and the recipient, account, method, note and pay link from the latest match that has them). Players see one amount, Copy buttons for recipient, account, amount and reference, and a pay button that turns into a disabled "✓ Paid" once settled. | S | Local / Preview verified |
+| FR-PAY-2 | Guest/session charges per match. The payer sees their own charges (and their guests') on Match ▸ Payments with payee and paid status, and unpaid charges appear as a Home to-do. | S | Done |
+| FR-PAY-4 | **One Payments page for players** (`/payments`, Payments tab in the main navigation and a single Home to-do): everything the player owes or paid — season bills, match pot shares, session and replacement charges, their own and their guests' — from the dues ledger, grouped by payee (the season's group account, a match pot, or a subscriber paid directly) with recipient, account, reference, QR, pay link and one "I've paid" per payee (match shares trusted; season bills and session charges confirmed by an admin, with Undo while waiting), then Waiting for confirmation and History. Season ▸ Payments and a match's Payments tab open this page (filtered to that match). | S | Done |
 
 ### 4.9 Winter season subscription (draft feature, hidden from players by default)
 
@@ -156,14 +157,16 @@ Based on the group's written rules (season 08/11/2026 – 30/03/2027).
 | FR-SE-1 | Super-admin creates seasons (name, start, end). | M | Done |
 | FR-SE-2 | Season visibility toggle `visible_to_players` (default **off**); when off, players see no Season menu, dashboard card or `/season` page; admins see a "draft" banner. | M | Done |
 | FR-SE-3 | Players vote on the season terms and join a subscription; **14 core seats**, numbered, capped atomically (no overbooking under concurrency). | M | Done |
-| FR-SE-4 | Monthly invoices per subscriber: pitch cost (default 500 PLN / Sunday) split across core seats, minus approved MultiSport credits. | M | Done |
+| FR-SE-4 | Monthly invoices per subscriber: pitch cost (default 500 PLN / Sunday) split across core seats, minus approved MultiSport credits. When fewer subscribers than seats are active, Admin ▸ Billing warns how much of the month's pitch cost is uncovered and whether the group fund covers it. Per season the admin can instead split by active subscribers (default: by seat cap); invoices already raised keep their split. | M | Done |
 | FR-SE-5 | Money is computed in integer grosz; charged amount is rounded **up** to whole PLN; the rounding surplus goes to the group fund. Invoice inputs are snapshotted. | M | Done |
 | FR-SE-6 | Payment due on the **3rd** of the month (configurable); countdown, transfer details and a copyable reference `Sideline YYYY-MM Name`. | M | Done |
 | FR-SE-7 | Player can declare "I've sent it"; only an admin confirms payment. | M | Done |
-| FR-SE-8 | MultiSport: player reports a scan → admin approves → credit (default 15 PLN) applied on the next invoice, only as much as the bill charges; the rest carries to later bills. Recalculating, hiding or showing an unpaid bill re-fits its credit (paid bills are never changed). Credit with no bill left (withdrawn, or the season's last month billed) is settled by an admin as refunded or moved to the group fund. | S | Done |
-| FR-SE-9 | Non-core (extra) players on a season match pay a flat fee (default 36 PLN) into the group fund. A replacement for an absent subscriber pays that subscriber instead. | M | Done |
+| FR-SE-8 | MultiSport: player reports a scan → admin approves → credit (default 15 PLN) applied on the next invoice, only as much as the bill charges; the rest carries to later bills. Recalculating, hiding or showing an unpaid bill re-fits its credit (paid bills are never changed). Credit with no bill left (withdrawn, or the season's last month billed) is settled by an admin as refunded or moved to the group fund. **From the season's new-rules date**, an approved scan by a non-core player comes off that session's fee instead (36 → 21); if they had already paid in full, the admin is shown the refund to hand back and marks it refunded. Scans by guests without an account are not covered yet. | S | Done |
+| FR-SE-9 | Non-core (extra) players on a season match pay a flat fee (default 36 PLN) into the group fund. A replacement for an absent subscriber pays that subscriber instead. Charges are kept in line with who played (missing ones raised; unpaid ones removed for players OUT, now core, or guests no longer approved; paid charges never removed). **From the season's new-rules date** (Admin ▸ Billing, empty by default) a replacement pays the **group**, and once paid the subscriber whose offered seat was taken gets the fee off their next invoice (after MultiSport credit, same leftover settlement); guests are extras unless they came through a seat swap. Matches before that date keep the old rule. This happens automatically when the matchday is closed (there is no manual button); closing keeps guests who have a charge or are on an open pot. | M | Done |
 | FR-SE-10 | Extending a session by 0.5 h costs a configurable amount (default 100 PLN) paid from the fund; the app warns when fewer than the minimum extras (default 4) are present. | S | Done |
-| FR-SE-11 | Group fund balance is **derived** (fees + rounding surplus − extensions ± manual adjustments), never stored. Visible to players. | M | Done |
+| FR-SE-11 | Group fund balance is the **sum of the fund ledger** (`fund_entries`: one entry per paid session fee, rounding on a paid bill, extension, facility-payment difference and adjustment, kept by database triggers); the old derived formula is shown next to it only when the two disagree. Admins see the fund history. Visible to players. Each extension counts at the cost recorded when it was confirmed, so changing the rate never rewrites fund history. Facility payments recorded per matchday add the difference between the expected and the actual bill. | M | Done |
+| FR-SE-13 | **Matchday settlement**: on a season match, the admin sees the expected facility bill (day rate + confirmed extension − approved MultiSport scans) and records what was actually paid, optionally with the facility's scan count; a scan-count mismatch is flagged, and a recording made before scans or the extension changed is marked out of date. | S | Done |
+| FR-SE-14 | **Monthly draft invoices**: from the 25th (club time) the daily cron drafts next month's invoices for every active subscription season, if the month overlaps the contract. Drafts are hidden from players and carry no credit; Admin ▸ Payments ▸ Season billing shows them with **Publish**, which applies MultiSport and replacement credit and makes them visible. Re-runs skip existing invoices. | S | Done |
 | FR-SE-12 | All rates (pitch, extra fee, extension, MultiSport credit, due day, min extras) are configurable by admin. | M | Done |
 | FR-SE-13 | Withdrawal of a subscriber does not auto-void invoices (admin judgement, rules §7). | S | Done (manual) |
 | FR-SE-14 | Keep the existing 500 PLN guaranteed 90-minute base and optional 100 PLN extension/fund model. For automated winter bookings, extension requires admin confirmation with 18 participants by default; calendar duration reflects confirmation. | M | Done; automation disabled until enabled |
@@ -181,15 +184,17 @@ Based on the group's written rules (season 08/11/2026 – 30/03/2027).
 
 | ID | Requirement | Pri | Status |
 |---|---|---|---|
-| FR-AD-1 | Tabbed Admin control: **Admins · Seasons · Billing · Other** (mobile bottom bar + Home). | M | Done |
+| FR-AD-1 | Tabbed Admin control: **Admins · Seasons · Messages · Other**, plus a link to Payments (mobile bottom bar + Home). | M | Done |
 | FR-AD-2 | Diagnostics page for data-integrity checks. | S | Done |
 | FR-AD-3 | Feature settings stored in `app_settings`. | M | Done |
+| FR-AD-4 | Admin Home lists what needs attention: guest requests, no reply yet, stats to review, season payments to confirm, **unpaid session charges**; both payment counters open the Payments inbox, MultiSport scans and password resets. | S | Done |
+| FR-AD-5 | **One Payments page for admins** (`/admin/payments`, Payments tab in admin view, Home counters): **Inbox** — every unconfirmed due from the ledger, To confirm / Overdue / Open, filter by source, Confirm / Mark paid per row, Confirm all, Reject a declared bill or charge, Remind an overdue bill; **Matches** — pick a recent match to see its dues, session charges, extension, facility payment and pot setup; **Season billing & fund** (super admins, as before) — rates, transfer details, invoices, MultiSport review, leftover credit and the fund with its history. Admin ▸ Billing and a match's Payments tab open this page. | S | Done |
 
 ### 4.12 Navigation
 
 | ID | Requirement | Pri | Status |
 |---|---|---|---|
-| FR-NAV-1 | Global bottom bar on mobile: Home · Matches · Ranks (+ Season when visible). | M | Done |
+| FR-NAV-1 | Global bottom bar on mobile and the desktop header nav: Home · Matches · Ranks · **Payments** (+ Season when visible). Payments opens My payments for players and the Payments inbox in admin view. | M | Done |
 | FR-NAV-2 | Section-level bottom bars (match, season, admin) with a Home item; only the active item is green, Home/Back are grey. | S | Done |
 | FR-NAV-3 | Avatar account menu: view-as toggle, admin links, profile, sign out. | M | Done |
 

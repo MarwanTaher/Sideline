@@ -1,6 +1,20 @@
 import "server-only";
 import { sqlClient } from "./db";
 import { getSubscriptionSeasonForMatch, listSubscribers } from "./season-subscriptions";
+import { chargeScanFields } from "./charge-scan";
+import {
+  newRulesSql,
+  CHARGE_SELECT_SQL,
+  CREATE_REPLACEMENT_CREDIT_SQL,
+  APPLY_SCANS_TO_CHARGES_SQL,
+  DELETE_STALE_CHARGES_SQL,
+  EXPECTED_FACILITY_BILL_SQL,
+  FUND_BALANCE_SQL,
+  FUND_ENTRIES_SQL,
+  FUND_LEDGER_SQL,
+  RECORD_SETTLEMENT_SQL,
+  PLAYER_CHARGES_SQL,
+} from "./season-fund-sql";
 
 /**
  * Session charges for non-core players, and the group fund they feed.
@@ -27,9 +41,21 @@ export type GuestCharge = {
   owedToPlayerId: number | null;
   owedToName: string | null;
   paidAt: string | null;
+  /**
+   * New season rules apply (P2.1): a replacement pays the group and the
+   * subscriber it covers is credited on their next invoice.
+   */
+  newRules: boolean;
+  /** P2.2: MultiSport scan credit off this fee. */
+  scanCreditMinor: number;
+  /** What the payer actually pays: amount less scan credit. */
+  payableMinor: number;
+  /** P2.2: the scan was approved after the fee was paid; hand this back. */
+  refundDueMinor: number;
 };
 
 type ChargeRow = {
+  ledger_amount_minor?: number | null;
   id: number;
   match_id: number;
   player_id: number | null;
@@ -40,9 +66,18 @@ type ChargeRow = {
   owed_to_player_id: number | null;
   owed_to_name: string | null;
   paid_at: string | Date | null;
+  new_rules?: boolean | null;
+  scan_credit_minor?: number | null;
+  scan_refunded_at?: string | Date | null;
+  scan_settled_at?: string | Date | null;
 };
 
+
 function toCharge(r: ChargeRow): GuestCharge {
+  const scan = chargeScanFields({
+    amountMinor: Number(r.amount_minor),scanCreditMinor: Number(r.scan_credit_minor ?? 0),paidAt: r.paid_at,
+    scanSettledAt: r.scan_settled_at ?? null,scanRefundedAt: r.scan_refunded_at ?? null,
+  });
   return {
     id: Number(r.id),
     matchId: Number(r.match_id),
@@ -59,25 +94,41 @@ function toCharge(r: ChargeRow): GuestCharge {
         : r.paid_at instanceof Date
           ? r.paid_at.toISOString()
           : String(r.paid_at),
+    newRules: Boolean(r.new_rules),
+    ...scan,
+    payableMinor: r.ledger_amount_minor==null ? scan.payableMinor : Number(r.ledger_amount_minor),
   };
 }
 
-const CHARGE_SELECT = `
-  SELECT gc.id, gc.match_id, gc.player_id, gc.guest_id,
-         COALESCE(p.name, mg.name) AS name,
-         gc.amount_minor, gc.kind, gc.owed_to_player_id,
-         owed.name AS owed_to_name, gc.paid_at
-    FROM guest_charges gc
-    LEFT JOIN players p ON p.id = gc.player_id
-    LEFT JOIN match_guests mg ON mg.id = gc.guest_id
-    LEFT JOIN players owed ON owed.id = gc.owed_to_player_id`;
 
 export async function listGuestCharges(matchId: number): Promise<GuestCharge[]> {
   const rows = (await sqlClient.query(
-    `${CHARGE_SELECT} WHERE gc.match_id = $1 ORDER BY gc.kind, name`,
+    `SELECT charge.*,d.amount_minor AS ledger_amount_minor FROM
+      (${CHARGE_SELECT_SQL} WHERE gc.match_id=$1) charge LEFT JOIN dues d ON d.due_key='charge:'||charge.id
+      ORDER BY charge.kind,charge.name`,
     [matchId],
   )) as ChargeRow[];
   return rows.map(toCharge);
+}
+
+export type PlayerCharge = GuestCharge & { playedOn: string };
+
+/**
+ * Session charges a player owes or has paid: their own and their guests'.
+ * Pass `matchId` for one match, `unpaidOnly` for what is still open.
+ */
+export async function listPlayerCharges(
+  playerId: number,
+  opts: { matchId?: number; unpaidOnly?: boolean } = {},
+): Promise<PlayerCharge[]> {
+  const rows = (await sqlClient.query(`SELECT charge.*,d.amount_minor AS ledger_amount_minor FROM
+    (${PLAYER_CHARGES_SQL}) charge LEFT JOIN dues d ON d.due_key='charge:'||charge.id
+    WHERE NOT $3::boolean OR COALESCE(d.status,'open')<>'confirmed' ORDER BY charge.played_on DESC,charge.id`, [
+    playerId,
+    opts.matchId ?? null,
+    Boolean(opts.unpaidOnly),
+  ])) as Array<ChargeRow & { played_on: string }>;
+  return rows.map((r) => ({ ...toCharge(r), playedOn: String(r.played_on) }));
 }
 
 export type MatchChargeContext = {
@@ -88,11 +139,15 @@ export type MatchChargeContext = {
   extensionMinExtra: number;
   /** Non-core players who should be charged but have no row yet. */
   uncharged: number;
+  /** Unpaid charges for players now OUT / core, or guests no longer approved. */
+  stale: number;
   extraCount: number;
   squadCount: number;
   extensionThreshold: number | null;
   baseMinutes: number;
   extensionMinutes: number;
+  /** New season rules apply to this match (P2.1 / P2.2). */
+  newRules: boolean;
 };
 
 /**
@@ -107,9 +162,11 @@ export async function getMatchChargeContext(
 
   const metaRows = (await sqlClient.query(
     `SELECT COALESCE(m.extended, false) AS extended, sideline_squad_count(m.id) AS squad_count,
-      m.extension_threshold,m.base_minutes,m.extension_minutes FROM matches m WHERE m.id = $1`,
+      m.extension_threshold,m.base_minutes,m.extension_minutes,m.extension_cost_minor,
+      COALESCE(${newRulesSql()}, false) AS new_rules
+      FROM matches m LEFT JOIN seasons s ON s.id = m.season_id WHERE m.id = $1`,
     [matchId],
-  )) as Array<{ extended: boolean; squad_count: number; extension_threshold: number | null; base_minutes: number; extension_minutes: number }>;
+  )) as Array<{ extended: boolean; squad_count: number; extension_threshold: number | null; base_minutes: number; extension_minutes: number; extension_cost_minor: number | null; new_rules: boolean }>;
   const meta = metaRows[0];
   if (!meta) return null;
 
@@ -132,19 +189,33 @@ export async function getMatchChargeContext(
   const uncharged =
     nonCore.players.filter((p) => !chargedPlayers.has(p.playerId)).length +
     nonCore.guests.filter((g) => !chargedGuests.has(g.guestId)).length;
+  const owingPlayers = new Set(nonCore.players.map((p) => p.playerId));
+  const owingGuests = new Set(nonCore.guests.map((g) => g.guestId));
+  const stale = charges.filter(
+    (c) =>
+      !c.paidAt &&
+      ((c.playerId != null && !owingPlayers.has(c.playerId)) ||
+        (c.guestId != null && !owingGuests.has(c.guestId))),
+  ).length;
 
   return {
     matchId,
     extended: Boolean(meta.extended),
     guestRateMinor: Number(s?.guest_rate_minor ?? 3600),
-    extensionCostMinor: Number(s?.extension_cost_minor ?? 10000),
+    // Once confirmed, the match keeps that day's price (P2.4).
+    extensionCostMinor:
+      meta.extended && meta.extension_cost_minor != null
+        ? Number(meta.extension_cost_minor)
+        : Number(s?.extension_cost_minor ?? 10000),
     extensionMinExtra: Number(s?.extension_min_extra ?? 4),
     uncharged,
+    stale,
     extraCount: charges.filter((c) => c.kind === "extra").length + uncharged,
     squadCount: Number(meta.squad_count),
     extensionThreshold: meta.extension_threshold,
     baseMinutes: Number(meta.base_minutes),
     extensionMinutes: Number(meta.extension_minutes),
+    newRules: Boolean(meta.new_rules),
   };
 }
 
@@ -185,10 +256,54 @@ async function listNonCorePlayers(matchId: number, seasonId: number): Promise<No
 }
 
 /**
+ * Bring a match's charges in line with who is playing: remove unpaid charges
+ * that no longer apply, then raise any that are missing. Paid charges and
+ * the admin's edits on the remaining ones are kept, so it is safe to re-run.
+ */
+export async function syncGuestCharges(
+  matchId: number,
+): Promise<{ created: number; removed: number }> {
+  const season = await getSubscriptionSeasonForMatch(matchId);
+  if (!season) return { created: 0, removed: 0 };
+
+  const nonCore = await listNonCorePlayers(matchId, season.id);
+  const removedRows = (await sqlClient.query(DELETE_STALE_CHARGES_SQL, [
+    matchId,
+    nonCore.players.map((p) => p.playerId),
+    nonCore.guests.map((g) => g.guestId),
+  ])) as Array<{ id: number }>;
+
+  const created = await generateGuestCharges(matchId);
+  await applyScanCreditsToCharges(matchId);
+  return { created, removed: removedRows.length };
+}
+
+/**
+ * P2.2: put approved scans of non-core players on that match's fee (new
+ * rules only). Safe to call repeatedly; returns how many scans were used.
+ */
+export async function applyScanCreditsToCharges(matchId: number): Promise<number> {
+  const rows = (await sqlClient.query(APPLY_SCANS_TO_CHARGES_SQL, [matchId])) as unknown[];
+  return rows.length;
+}
+
+/** P2.2: the admin handed back the scan credit on a fee that was paid in full. */
+export async function markScanRefunded(chargeId: number): Promise<boolean> {
+  const rows = (await sqlClient.query(
+    `UPDATE guest_charges SET scan_refunded_at = CURRENT_TIMESTAMP
+      WHERE id = $1 AND scan_credit_minor > 0 AND paid_at IS NOT NULL AND scan_refunded_at IS NULL
+      RETURNING id`,
+    [chargeId],
+  )) as unknown[];
+  return rows.length > 0;
+}
+
+/**
  * Raise a charge for every non-core player without one.
  *
- * A guest whose host is a core subscriber marked OUT is defaulted to a
- * replacement owed to that host — the common case, and the admin can change it.
+ * Old rules: a guest whose host is a core subscriber marked OUT is defaulted
+ * to a replacement owed to that host (the admin can change it). New rules:
+ * guests are extras; replacements come only from approved seat swaps.
  * Existing charges are never touched, so this is safe to re-run.
  */
 export async function generateGuestCharges(matchId: number): Promise<number> {
@@ -225,7 +340,9 @@ export async function generateGuestCharges(matchId: number): Promise<number> {
   }
 
   for (const g of nonCore.guests) {
-    const replacesHost = absentCore.has(g.hostPlayerId);
+    // Under the new rules only an approved seat swap makes someone a
+    // replacement (review §8.3); everyone else is an extra paying the fund.
+    const replacesHost = !ctx.newRules && absentCore.has(g.hostPlayerId);
     const inserted = (await sqlClient.query(
       `INSERT INTO guest_charges (match_id, guest_id, amount_minor, kind, owed_to_player_id)
        VALUES ($1, $2, $3, $4, $5)
@@ -245,23 +362,49 @@ export async function generateGuestCharges(matchId: number): Promise<number> {
   return created;
 }
 
-export async function setChargePaid(chargeId: number, paid: boolean): Promise<void> {
-  await sqlClient.query(
-    `UPDATE guest_charges SET paid_at = ${paid ? "CURRENT_TIMESTAMP" : "NULL"} WHERE id = $1`,
-    [chargeId],
-  );
+/**
+ * Confirm a receipt without rewriting its timestamp. Corrections must not
+ * erase an existing receipt or the subscriber credit it created.
+ */
+export async function setChargePaid(
+  chargeId: number,
+  paid: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!paid) {
+    return { ok: false, message: "Confirmed receipts require a reviewed correction, not an unpaid toggle." };
+  }
+  const results = await sqlClient.transaction([
+    sqlClient.query(
+      `UPDATE guest_charges SET paid_at = COALESCE(paid_at, CURRENT_TIMESTAMP) WHERE id = $1 RETURNING id`,
+      [chargeId],
+    ),
+    sqlClient.query(CREATE_REPLACEMENT_CREDIT_SQL, [chargeId]),
+  ]);
+  return results[0].length > 0
+    ? { ok: true }
+    : { ok: false, message: "This charge no longer exists. Refresh the payments workspace." };
 }
 
-/** Switch a charge between paying the group and reimbursing a subscriber. */
+/**
+ * Switch a charge between an extra and a replacement. Refused (false) once a
+ * paid replacement has credited a subscriber (P2.1). Paid history is locked.
+ */
 export async function setChargeKind(
   chargeId: number,
   kind: ChargeKind,
   owedToPlayerId: number | null,
-): Promise<void> {
-  await sqlClient.query(
-    `UPDATE guest_charges SET kind = $1, owed_to_player_id = $2 WHERE id = $3`,
+): Promise<boolean> {
+  const rows = (await sqlClient.query(
+    `UPDATE guest_charges SET kind = $1, owed_to_player_id = $2
+      WHERE id = $3
+        AND NOT EXISTS (SELECT 1 FROM season_credits sc WHERE sc.guest_charge_id = $3)
+      RETURNING id`,
     [kind, kind === "replacement" ? owedToPlayerId : null, chargeId],
-  );
+  )) as unknown[];
+  if (rows.length === 0) return false;
+  // A paid charge switched to a new-rules replacement credits the subscriber now.
+  await sqlClient.query(CREATE_REPLACEMENT_CREDIT_SQL, [chargeId]);
+  return true;
 }
 
 export async function deleteCharge(chargeId: number): Promise<void> {
@@ -281,56 +424,69 @@ export type FundBalance = {
   guestFeesOutstandingMinor: number;
   extensionCostMinor: number;
   adjustmentsMinor: number;
+  /** P2.3: expected facility bills minus what was actually paid. */
+  facilityDifferenceMinor: number;
+  /** P3.3: SUM(fund_entries), the ledger balance. */
   balanceMinor: number;
+  /** The old derived formula, for reconciliation. */
+  derivedBalanceMinor: number;
 };
 
 /**
- * Derived from the underlying rows rather than stored, so the balance can never
- * disagree with what was actually charged and collected.
+ * P3.3: the balance is the sum of the season's fund entries (one per money
+ * event, kept by triggers). The old derived formula is read alongside so a
+ * disagreement is visible instead of silent: it can only differ for
+ * extensions confirmed before 0038 whose rate changed later (the ledger keeps
+ * the amount first recorded).
  */
 export async function getFundBalance(seasonId: number): Promise<FundBalance> {
-  // One round trip rather than four: the Neon HTTP driver has no connection to
-  // reuse, so each separate query costs a full request.
-  const rows = (await sqlClient.query(
-    `SELECT
-       (SELECT COALESCE(SUM(CASE WHEN paid_at IS NOT NULL
-                 THEN (CEIL(gross_minor::numeric / 100) * 100) - gross_minor ELSE 0 END), 0)
-          FROM season_invoices WHERE season_id = $1)::int AS rounding,
-       (SELECT COALESCE(SUM(CASE WHEN gc.paid_at IS NOT NULL THEN gc.amount_minor ELSE 0 END), 0)
-          FROM guest_charges gc JOIN matches m ON m.id = gc.match_id
-         WHERE gc.kind = 'extra' AND m.season_id = $1)::int AS fees_paid,
-       (SELECT COALESCE(SUM(CASE WHEN gc.paid_at IS NULL THEN gc.amount_minor ELSE 0 END), 0)
-          FROM guest_charges gc JOIN matches m ON m.id = gc.match_id
-         WHERE gc.kind = 'extra' AND m.season_id = $1)::int AS fees_outstanding,
-       (SELECT COALESCE(COUNT(*) * MAX(s.extension_cost_minor), 0)
-          FROM matches m JOIN seasons s ON s.id = $1
-         WHERE m.extended = true AND m.season_id = $1)::int AS extensions,
-       (SELECT COALESCE(SUM(amount_minor), 0)
-          FROM fund_adjustments WHERE season_id = $1)::int AS adjustments`,
-    [seasonId],
-  )) as Array<{
-    rounding: number;
-    fees_paid: number;
-    fees_outstanding: number;
-    extensions: number;
-    adjustments: number;
-  }>;
-
-  const r = rows[0];
-  const roundingMinor = Number(r?.rounding ?? 0);
-  const guestFeesMinor = Number(r?.fees_paid ?? 0);
-  const extensionCostMinor = Number(r?.extensions ?? 0);
-  const adjustmentsMinor = Number(r?.adjustments ?? 0);
-
+  const [ledgerRows, derivedRows] = (await sqlClient.transaction([
+    sqlClient.query(FUND_LEDGER_SQL, [seasonId]),
+    sqlClient.query(FUND_BALANCE_SQL, [seasonId]),
+  ])) as unknown as [Array<Record<string, number>>, Array<Record<string, number>>];
+  const l = ledgerRows[0] ?? {};
+  const d = derivedRows[0] ?? {};
+  const n = (v: unknown) => Number(v ?? 0);
   return {
-    roundingMinor,
-    guestFeesMinor,
-    guestFeesOutstandingMinor: Number(r?.fees_outstanding ?? 0),
-    extensionCostMinor,
-    adjustmentsMinor,
-    balanceMinor:
-      roundingMinor + guestFeesMinor - extensionCostMinor + adjustmentsMinor,
+    roundingMinor: n(l.rounding),
+    guestFeesMinor: n(l.fees_paid),
+    guestFeesOutstandingMinor: n(d.fees_outstanding),
+    extensionCostMinor: n(l.extensions),
+    adjustmentsMinor: n(l.adjustments),
+    facilityDifferenceMinor: n(l.facility_difference),
+    balanceMinor: n(l.balance),
+    derivedBalanceMinor:
+      n(d.rounding) + n(d.fees_paid) - n(d.extensions) + n(d.adjustments) + n(d.facility_difference),
   };
+}
+
+export type FundEntry = {
+  key: string;
+  kind: "rounding" | "session_fee" | "extension" | "facility_payment" | "adjustment";
+  amountMinor: number;
+  occurredAt: string;
+  matchId: number | null;
+  note: string;
+};
+
+/** P3.3: the fund's history, newest first. */
+export async function listFundEntries(seasonId: number, limit = 50): Promise<FundEntry[]> {
+  const rows = (await sqlClient.query(FUND_ENTRIES_SQL, [seasonId, limit])) as Array<{
+    entry_key: string;
+    kind: FundEntry["kind"];
+    amount_minor: number;
+    occurred_at: string;
+    match_id: number | null;
+    note: string;
+  }>;
+  return rows.map((r) => ({
+    key: String(r.entry_key),
+    kind: r.kind,
+    amountMinor: Number(r.amount_minor),
+    occurredAt: String(r.occurred_at),
+    matchId: r.match_id == null ? null : Number(r.match_id),
+    note: String(r.note ?? ""),
+  }));
 }
 
 export type FundAdjustment = {
@@ -370,4 +526,78 @@ export async function addAdjustment(
 
 export async function deleteAdjustment(id: number): Promise<void> {
   await sqlClient.query(`DELETE FROM fund_adjustments WHERE id = $1`, [id]);
+}
+
+export type MatchdaySettlement = {
+  /** What the facility should be paid now (rate + extension − approved scans). */
+  expectedMinor: number;
+  approvedScans: number;
+  /** What was recorded as paid, if anything yet. */
+  recorded: {
+    expectedMinor: number;
+    paidMinor: number;
+    approvedScans: number;
+    facilityScans: number | null;
+    note: string;
+    recordedBy: string;
+    recordedAt: string;
+  } | null;
+};
+
+/** P2.3: expected facility bill for a season match and what was recorded. Null outside a season. */
+export async function getMatchdaySettlement(matchId: number): Promise<MatchdaySettlement | null> {
+  const [expectedRows, recordedRows] = await Promise.all([
+    sqlClient.query(EXPECTED_FACILITY_BILL_SQL, [matchId]) as unknown as Promise<
+      Array<{ expected_minor: number; approved_scans: number }>
+    >,
+    sqlClient.query(
+      `SELECT expected_minor, paid_minor, approved_scans, facility_scans, note, recorded_by, recorded_at
+         FROM matchday_settlements WHERE match_id = $1`,
+      [matchId],
+    ) as unknown as Promise<
+      Array<{
+        expected_minor: number;
+        paid_minor: number;
+        approved_scans: number;
+        facility_scans: number | null;
+        note: string;
+        recorded_by: string;
+        recorded_at: string | Date;
+      }>
+    >,
+  ]);
+  const e = expectedRows[0];
+  if (!e) return null;
+  const r = recordedRows[0];
+  return {
+    expectedMinor: Number(e.expected_minor),
+    approvedScans: Number(e.approved_scans),
+    recorded: r
+      ? {
+          expectedMinor: Number(r.expected_minor),
+          paidMinor: Number(r.paid_minor),
+          approvedScans: Number(r.approved_scans),
+          facilityScans: r.facility_scans == null ? null : Number(r.facility_scans),
+          note: String(r.note ?? ""),
+          recordedBy: String(r.recorded_by ?? ""),
+          recordedAt: r.recorded_at instanceof Date ? r.recorded_at.toISOString() : String(r.recorded_at),
+        }
+      : null,
+  };
+}
+
+/** P2.3: record what the group paid the facility; re-recording corrects it. */
+export async function recordMatchdaySettlement(
+  matchId: number,
+  input: { paidMinor: number; facilityScans: number | null; note: string },
+  actor: string,
+): Promise<boolean> {
+  const rows = (await sqlClient.query(RECORD_SETTLEMENT_SQL, [
+    matchId,
+    input.paidMinor,
+    input.facilityScans,
+    input.note.trim().slice(0, 300),
+    actor,
+  ])) as unknown[];
+  return rows.length > 0;
 }

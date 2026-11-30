@@ -4,13 +4,14 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import {
-  resetAllUnpaid,
   savePaymentDetails,
   savePaymentTotal,
   setPaid,
   setPaymentsActive,
+  setShareFinalized,
   setPlayerAndGuestsPaid,
   isPaymentsActive,
+  isSeasonMatch,
   isPlayerInMatch,
   playerHostsGuest,
 } from "@/lib/payments";
@@ -30,6 +31,14 @@ async function requireAdmin(): Promise<void> {
   }
 }
 
+const SEASON_POT_MESSAGE =
+  "This is a season match: subscribers pay by invoice and others by session charge, so the pot is not used.";
+
+/** The pot is for normal matches only; refuse admin pot edits on season matches. */
+async function requireNormalMatch(matchId: number): Promise<void> {
+  if (await isSeasonMatch(matchId)) throw new Error(SEASON_POT_MESSAGE);
+}
+
 const matchIdSchema = z.coerce.number().int().positive();
 const playerIdSchema = z.coerce.number().int().positive();
 const guestIdSchema = z.coerce.number().int().positive();
@@ -42,6 +51,13 @@ function fail(err: unknown): PaymentActionState {
   return { ok: false, message: err instanceof Error ? err.message : "Something went wrong." };
 }
 
+function revalidatePayments(matchId: number): void {
+  revalidatePath(`/matches/${matchId}/payments`);
+  revalidatePath("/admin/payments");
+  revalidatePath("/payments");
+  revalidatePath("/");
+}
+
 export async function saveTotalAction(
   _prev: PaymentActionState,
   formData: FormData,
@@ -49,9 +65,10 @@ export async function saveTotalAction(
   try {
     await requireAdmin();
     const matchId = matchIdSchema.parse(formData.get("matchId"));
+    await requireNormalMatch(matchId);
     const total = totalSchema.parse(formData.get("total"));
     await savePaymentTotal(matchId, total);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: "Total payment updated." };
   } catch (err) {
     return fail(err);
@@ -65,6 +82,7 @@ export async function saveDetailsAction(
   try {
     await requireAdmin();
     const matchId = matchIdSchema.parse(formData.get("matchId"));
+    await requireNormalMatch(matchId);
     const currency = String(formData.get("currency") ?? DEFAULT_CURRENCY);
     if (!isPaymentCurrency(currency)) {
       return { ok: false, message: "Pick a currency from the list." };
@@ -77,7 +95,7 @@ export async function saveDetailsAction(
       payLink: String(formData.get("payLink") ?? ""),
       currency,
     });
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: "Payment details saved." };
   } catch (err) {
     return fail(err);
@@ -91,10 +109,11 @@ export async function togglePaidAction(
   try {
     await requireAdmin();
     const matchId = matchIdSchema.parse(formData.get("matchId"));
+    await requireNormalMatch(matchId);
     const playerId = playerIdSchema.parse(formData.get("playerId"));
     const paid = formData.get("paid") === "1";
     await setPaid(matchId, playerId, paid);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: "Updated." };
   } catch (err) {
     return fail(err);
@@ -108,30 +127,17 @@ export async function toggleGuestPaidAction(
   try {
     await requireAdmin();
     const matchId = matchIdSchema.parse(formData.get("matchId"));
+    await requireNormalMatch(matchId);
     const guestId = guestIdSchema.parse(formData.get("guestId"));
     const paid = formData.get("paid") === "1";
     await setGuestPaid(matchId, guestId, paid);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: "Updated." };
   } catch (err) {
     return fail(err);
   }
 }
 
-export async function resetUnpaidAction(
-  _prev: PaymentActionState,
-  formData: FormData,
-): Promise<PaymentActionState> {
-  try {
-    await requireAdmin();
-    const matchId = matchIdSchema.parse(formData.get("matchId"));
-    await resetAllUnpaid(matchId);
-    revalidatePath(`/matches/${matchId}/payments`);
-    return { ok: true, message: "All players marked unpaid for this match." };
-  } catch (err) {
-    return fail(err);
-  }
-}
 
 /** Admin: open or close self-service payments for a match. */
 export async function setPaymentsActiveAction(
@@ -141,12 +147,39 @@ export async function setPaymentsActiveAction(
   try {
     await requireAdmin();
     const matchId = matchIdSchema.parse(formData.get("matchId"));
+    await requireNormalMatch(matchId);
     const active = formData.get("active") === "1";
     await setPaymentsActive(matchId, active);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return {
       ok: true,
       message: active ? "Payments opened for players." : "Payments closed.",
+    };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** P2.5: snapshot the share ("Finalize cost") or let it follow the roster again. */
+export async function finalizeShareAction(
+  _prev: PaymentActionState,
+  formData: FormData,
+): Promise<PaymentActionState> {
+  try {
+    await requireAdmin();
+    const matchId = matchIdSchema.parse(formData.get("matchId"));
+    await requireNormalMatch(matchId);
+    const finalize = formData.get("finalize") === "1";
+    const share = await setShareFinalized(matchId, finalize);
+    revalidatePayments(matchId);
+    if (finalize && share == null) {
+      return { ok: false, message: "Set a total and a roster before finalizing the cost." };
+    }
+    return {
+      ok: true,
+      message: finalize
+        ? `Cost finalized: each head pays ${share}. Roster changes no longer change it.`
+        : "Unlocked: the share follows the roster again.",
     };
   } catch (err) {
     return fail(err);
@@ -178,7 +211,7 @@ export async function playerSetPaidAction(
     }
 
     await setPaid(matchId, playerId, paid);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: paid ? "Marked as paid." : "Marked as not paid." };
   } catch (err) {
     return fail(err);
@@ -207,7 +240,7 @@ export async function playerSetAllPaidAction(
     }
 
     await setPlayerAndGuestsPaid(matchId, playerId, paid);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: paid ? "Marked as paid." : "Marked as not paid." };
   } catch (err) {
     return fail(err);
@@ -240,7 +273,7 @@ export async function playerSetGuestPaidAction(
     }
 
     await setGuestPaid(matchId, guestId, paid);
-    revalidatePath(`/matches/${matchId}/payments`);
+    revalidatePayments(matchId);
     return { ok: true, message: paid ? "Guest marked as paid." : "Guest marked as not paid." };
   } catch (err) {
     return fail(err);

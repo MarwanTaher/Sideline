@@ -1,7 +1,216 @@
 import { pgTable, index, uniqueIndex, check, integer, bigint, text, doublePrecision, timestamp, date, unique, foreignKey, primaryKey, boolean, jsonb } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 
+export const paymentCashEvents = pgTable("payment_cash_events", {
+	operationKey: text("operation_key").primaryKey(),
+	seasonId: integer("season_id").references(() => seasons.id, { onDelete: "restrict" }),
+	playerId: integer("player_id").references(() => players.id, { onDelete: "restrict" }),
+	matchId: integer("match_id").references(() => matches.id, { onDelete: "restrict" }),
+	kind: text().notNull(),
+	amountMinor: integer("amount_minor").notNull(),
+	currency: text().notNull(),
+	method: text().notNull(),
+	reference: text().notNull(),
+	actor: text().notNull(),
+	occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "string" }).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+	reverses: text().unique(),
+	request: jsonb().notNull(),
+}, (table) => [
+	foreignKey({ columns: [table.reverses], foreignColumns: [table.operationKey] }).onDelete("restrict"),
+	check("payment_cash_events_kind_check", sql`${table.kind} IN ('receipt','facility','refund','opening','reversal')`),
+]);
 
+export const paymentReceiptLines = pgTable("payment_receipt_lines", {
+	dueKey: text("due_key").primaryKey().references(() => dues.dueKey, { onDelete: "restrict" }),
+	operationKey: text("operation_key").notNull().references(() => paymentCashEvents.operationKey, { onDelete: "restrict" }),
+	amountMinor: integer("amount_minor").notNull(),
+	snapshot: jsonb().notNull(),
+});
+
+export const paymentCashResolutions = pgTable("payment_cash_resolutions", {
+	operationKey: text("operation_key").primaryKey(),
+	receiptKey: text("receipt_key").notNull().references(() => paymentCashEvents.operationKey, { onDelete: "restrict" }),
+	kind: text().notNull(),
+	amountMinor: integer("amount_minor").notNull(),
+	cashOperationKey: text("cash_operation_key").references(() => paymentCashEvents.operationKey, { onDelete: "restrict" }),
+	actor: text().notNull(),
+	request: jsonb().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+}, (table) => [uniqueIndex("payment_cash_resolution_allocation_idx").on(table.receiptKey).where(sql`kind='allocated'`)]);
+export const paymentCreditUses = pgTable("payment_credit_uses", {
+	id: integer().primaryKey().generatedByDefaultAsIdentity(),
+	sourceKey: text("source_key").notNull(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+	invoiceId: integer("invoice_id").references(() => seasonInvoices.id, { onDelete: "restrict" }),
+	operationKey: text("operation_key").references(() => paymentCashEvents.operationKey, { onDelete: "restrict" }),
+	donationKey: text("donation_key").references(() => paymentCreditDonations.operationKey, { onDelete: "restrict" }),
+	correctionKey: text("correction_key").references(() => paymentCorrections.operationKey, { onDelete: "restrict" }),
+	amountMinor: integer("amount_minor").notNull(),
+	kind: text().notNull(),
+	actor: text().notNull(),
+	note: text().default("").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+}, (table) => [index("payment_credit_uses_player_idx").on(table.seasonId,table.playerId)]);
+
+export const paymentCreditDonations = pgTable("payment_credit_donations", {
+	operationKey: text("operation_key").primaryKey(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+	amountMinor: integer("amount_minor").notNull(),
+	note: text().notNull(),
+	actor: text().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+});
+export const paymentRefundRequests = pgTable("payment_refund_requests", {
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+	requestedAt: timestamp("requested_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: "string" }),
+}, (table) => [primaryKey({ columns: [table.seasonId,table.playerId] })]);
+
+export const paymentDueReminders = pgTable("payment_due_reminders", {
+	dueKey: text("due_key").primaryKey().references(() => dues.dueKey, { onDelete: "cascade" }),
+	stage: text().notNull(),
+	leasedAt: timestamp("leased_at", { withTimezone: true, mode: "string" }),
+	sentAt: timestamp("sent_at", { withTimezone: true, mode: "string" }),
+	attempts: integer().default(0).notNull(),
+	lastError: text("last_error"),
+});
+
+export const paymentCheckpoints = pgTable("payment_checkpoints", {
+	id: integer().generatedByDefaultAsIdentity().unique(),
+	operationKey: text("operation_key").primaryKey(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	actualMinor: integer("actual_minor").notNull(),
+	ledgerMinor: integer("ledger_minor").default(0).notNull(),
+	currency: text().default("PLN").notNull(),
+	note: text().notNull(),
+	actor: text().notNull(),
+	recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "string" }).default(sql`clock_timestamp()`).notNull(),
+});
+
+export const paymentDirectAcknowledgements = pgTable("payment_direct_acknowledgements", {
+	dueKey: text("due_key").primaryKey().references(() => dues.dueKey, { onDelete: "restrict" }),
+	operationKey: text("operation_key").unique().notNull(),
+	amountMinor: integer("amount_minor").notNull(),
+	actor: text().notNull(),
+	reference: text().notNull(),
+	recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+});
+
+export const paymentMatchSnapshots = pgTable("payment_match_snapshots", {
+	matchId: integer("match_id").primaryKey().references(() => matches.id, { onDelete: "restrict" }),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	lockedAt: timestamp("locked_at", { withTimezone: true, mode: "string" }).notNull(),
+	capturedAt: timestamp("captured_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+	rules: jsonb().notNull(),
+	reviewNote: text("review_note").default("").notNull(),
+});
+
+export const paymentParticipants = pgTable("payment_participants", {
+	matchId: integer("match_id").notNull().references(() => paymentMatchSnapshots.matchId, { onDelete: "restrict" }),
+	identity: text().notNull(),
+	playerId: integer("player_id").references(() => players.id, { onDelete: "restrict" }),
+	guestId: integer("guest_id").references(() => matchGuests.id, { onDelete: "restrict" }),
+	payerId: integer("payer_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+	role: text().notNull(),
+	beneficiaryId: integer("beneficiary_id").references(() => players.id, { onDelete: "restrict" }),
+	feeMinor: integer("fee_minor").notNull(),
+	waivedReason: text("waived_reason").default("").notNull(),
+}, (table) => [primaryKey({ columns: [table.matchId,table.identity] })]);
+
+export const paymentBillingJobs = pgTable("payment_billing_jobs", {
+	matchId: integer("match_id").primaryKey().references(() => matches.id, { onDelete: "restrict" }),
+	status: text().default("pending").notNull(),
+	attempts: integer().default(0).notNull(),
+	lastError: text("last_error"),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+});
+
+export const paymentBookingCommitments = pgTable("payment_booking_commitments", {
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	bookingDate: date("booking_date").notNull(),
+	matchId: integer("match_id").unique().references(() => matches.id, { onDelete: "restrict" }),
+	amountMinor: integer("amount_minor").notNull(),
+	discountMinor: integer("discount_minor").default(0).notNull(),
+	legacyPaidMinor: integer("legacy_paid_minor").default(0).notNull(),
+	waived: boolean().default(false).notNull(),
+	reviewNote: text("review_note").default("").notNull(),
+}, (table) => [primaryKey({ columns: [table.seasonId,table.bookingDate] })]);
+
+export const paymentReviewAudit = pgTable("payment_review_audit", {
+	id: integer().primaryKey().generatedByDefaultAsIdentity(),
+	matchId: integer("match_id").notNull().references(() => matches.id, { onDelete: "restrict" }),
+	identity: text().notNull(),
+	operation: text().notNull(),
+	reason: text().notNull(),
+	actor: text().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+});
+
+export const paymentCorrections = pgTable("payment_corrections", {
+	id: integer().primaryKey().generatedByDefaultAsIdentity(),
+	operationKey: text("operation_key").unique().notNull(),
+	kind: text().notNull(),
+	sourceKey: text("source_key").notNull(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+	disposition: text().notNull(),
+	amountMinor: integer("amount_minor").notNull(),
+	recoveryMinor: integer("recovery_minor").notNull(),
+	reason: text().notNull(),
+	actor: text().notNull(),
+	preview: jsonb().notNull(),
+	request: jsonb().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+}, (table) => [uniqueIndex("payment_correction_source_idx").on(table.kind,table.sourceKey).where(sql`kind<>'bill'`)]);
+
+export const paymentFacilityReviews = pgTable("payment_facility_reviews", {
+	id: integer().generatedByDefaultAsIdentity().unique(),
+	operationKey: text("operation_key").primaryKey(),
+	matchId: integer("match_id").notNull().references(() => matches.id, { onDelete: "restrict" }),
+	approvedCount: integer("approved_count").notNull(),
+	acceptedCount: integer("accepted_count").notNull(),
+	vendorBillMinor: integer("vendor_bill_minor").notNull(),
+	expectedMinor: integer("expected_minor").notNull(),
+	paidMinor: integer("paid_minor").notNull(),
+	resolved: boolean().notNull(),
+	reason: text().notNull(),
+	actor: text().notNull(),
+	basis: jsonb().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+});
+
+export const paymentBankCheckpoints = pgTable("payment_bank_checkpoints", {
+	id: integer().generatedByDefaultAsIdentity().unique(),
+	operationKey: text("operation_key").primaryKey(),
+	actualMinor: bigint("actual_minor", { mode: "number" }).notNull(),
+	ledgerMinor: bigint("ledger_minor", { mode: "number" }).notNull(),
+	note: text().notNull(),
+	actor: text().notNull(),
+	recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "string" }).default(sql`clock_timestamp()`).notNull(),
+});
+
+export const paymentBillOffsets = pgTable("payment_bill_offsets", {
+	correctionKey: text("correction_key").primaryKey().references(() => paymentCorrections.operationKey, { onDelete: "restrict" }),
+	dueKey: text("due_key").notNull().references(() => dues.dueKey, { onDelete: "restrict" }),
+	amountMinor: integer("amount_minor").notNull(),
+});
+
+export const paymentDraftChanges = pgTable("payment_draft_changes", {
+	id: integer().primaryKey().generatedByDefaultAsIdentity(),
+	invoiceId: integer("invoice_id").notNull(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "restrict" }),
+	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+	period: text().notNull(),
+	operation: text().notNull(),
+	beforeState: jsonb("before_state"),
+	afterState: jsonb("after_state"),
+	actor: text().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).defaultNow().notNull(),
+});
 
 export const matches = pgTable("matches", {
 	id: integer().primaryKey().generatedByDefaultAsIdentity({ name: "matches_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 2147483647, cache: 1 }),
@@ -37,6 +246,8 @@ export const matches = pgTable("matches", {
 	baseMinutes: integer("base_minutes").default(90).notNull(),
 	extensionMinutes: integer("extension_minutes").default(30).notNull(),
 	extensionThreshold: integer("extension_threshold"),
+	extensionCostMinor: integer("extension_cost_minor"),
+	shareMinor: integer("share_minor"),
 }, (table) => [
 	index("idx_matches_status_played_on").using("btree", table.status.asc().nullsLast().op("text_ops"), table.playedOn.asc().nullsLast().op("text_ops")),
 	check("matches_num_teams_check", sql`num_teams >= 2 AND num_teams <= 5`),
@@ -587,7 +798,10 @@ export const seasons = pgTable("seasons", {
 	termsFinalAt: timestamp("terms_final_at", { withTimezone: true, mode: "string" }),
 	testInvoiceCompletedAt: timestamp("test_invoice_completed_at", { withTimezone: true, mode: "string" }),
 	reminderTextReviewedAt: timestamp("reminder_text_reviewed_at", { withTimezone: true, mode: "string" }),
+	newRulesFrom: text("new_rules_from"),
+	splitMode: text("split_mode").default("cap").notNull(),
 }, (table) => [
+	check("seasons_split_mode_check", sql`${table.splitMode} = ANY (ARRAY['cap'::text, 'active'::text])`),
 	check("seasons_status_check", sql`${table.status} = ANY (ARRAY['active'::text, 'archived'::text])`),
 	check("seasons_reset_mode_check", sql`${table.resetMode} = ANY (ARRAY['soft'::text, 'hard'::text])`),
 ]);
@@ -775,15 +989,19 @@ export const seasonInvoices = pgTable("season_invoices", {
 	declaredPaidAt: timestamp("declared_paid_at", { withTimezone: true, mode: "string" }),
 	declaredNote: text("declared_note").default("").notNull(),
 	hiddenAt: timestamp("hidden_at", { withTimezone: true, mode: "string" }),
+	isDraft: boolean("is_draft").default(false).notNull(),
 }, (table) => [
 	unique("season_invoices_unique").on(table.seasonId, table.playerId, table.period),
 	index("season_invoices_period_idx").on(table.seasonId, table.period),
 ]);
 
 export const multisportScans = pgTable("multisport_scans", {
+	correctedAt: timestamp("corrected_at", { withTimezone: true, mode: "string" }),
 	id: integer().primaryKey().generatedByDefaultAsIdentity(),
 	matchId: integer("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
-	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+	playerId: integer("player_id").references(() => players.id, { onDelete: "cascade" }),
+	guestId: integer("guest_id").references(() => matchGuests.id, { onDelete: "restrict" }),
+	creditUsedMinor: integer("credit_used_minor").default(0).notNull(),
 	status: text().default("pending").notNull(),
 	creditMinor: integer("credit_minor").notNull(),
 	reportedAt: timestamp("reported_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
@@ -794,9 +1012,11 @@ export const multisportScans = pgTable("multisport_scans", {
 	settledAs: text("settled_as"),
 }, (table) => [
 	unique("multisport_scans_unique").on(table.matchId, table.playerId),
+	uniqueIndex("multisport_scans_guest_idx").on(table.matchId,table.guestId).where(sql`guest_id IS NOT NULL`),
+	check("multisport_scan_identity",sql`(player_id IS NOT NULL)<>(guest_id IS NOT NULL)`),
 	index("multisport_scans_pending_idx").on(table.status, table.playerId),
 	check("multisport_scans_status_check", sql`status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])`),
-	check("multisport_scans_settled_check", sql`((settled_at IS NULL) AND (settled_as IS NULL)) OR ((settled_at IS NOT NULL) AND (settled_as = ANY (ARRAY['refunded'::text, 'fund'::text])) AND (applied_invoice_id IS NULL) AND (status = 'approved'::text))`),
+	check("multisport_scans_settled_check", sql`((settled_at IS NULL) AND (settled_as IS NULL)) OR ((settled_at IS NOT NULL) AND (settled_as = ANY (ARRAY['refunded'::text, 'fund'::text, 'fee'::text])) AND (applied_invoice_id IS NULL) AND (status = 'approved'::text))`),
 ]);
 
 export const guestCharges = pgTable("guest_charges", {
@@ -809,12 +1029,101 @@ export const guestCharges = pgTable("guest_charges", {
 	owedToPlayerId: integer("owed_to_player_id").references(() => players.id, { onDelete: "set null" }),
 	paidAt: timestamp("paid_at", { withTimezone: true, mode: "string" }),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+	scanCreditMinor: integer("scan_credit_minor").default(0).notNull(),
+	scanRefundedAt: timestamp("scan_refunded_at", { withTimezone: true, mode: "string" }),
+	financialSnapshot: jsonb("financial_snapshot"),
 }, (table) => [
+	check("guest_charges_scan_credit_check", sql`scan_credit_minor >= 0 AND scan_credit_minor <= amount_minor`),
 	uniqueIndex("guest_charges_player_idx").on(table.matchId, table.playerId).where(sql`player_id IS NOT NULL`),
 	uniqueIndex("guest_charges_guest_idx").on(table.matchId, table.guestId).where(sql`guest_id IS NOT NULL`),
 	check("guest_charges_kind_check", sql`kind = ANY (ARRAY['extra'::text, 'replacement'::text])`),
 	check("guest_charges_who_check", sql`(player_id IS NOT NULL) <> (guest_id IS NOT NULL)`),
 	check("guest_charges_owed_check", sql`(kind = 'replacement') = (owed_to_player_id IS NOT NULL)`),
+]);
+
+export const seasonCredits = pgTable("season_credits", {
+	id: integer().primaryKey().generatedByDefaultAsIdentity(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+	playerId: integer("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+	source: text().default("replacement").notNull(),
+	guestChargeId: integer("guest_charge_id").references(() => guestCharges.id, { onDelete: "set null" }),
+	matchId: integer("match_id").references(() => matches.id, { onDelete: "set null" }),
+	creditMinor: integer("credit_minor").notNull(),
+	creditUsedMinor: integer("credit_used_minor").default(0).notNull(),
+	sourceRef: text("source_ref"),
+	appliedInvoiceId: integer("applied_invoice_id").references(() => seasonInvoices.id, { onDelete: "set null" }),
+	settledAt: timestamp("settled_at", { withTimezone: true, mode: "string" }),
+	settledAs: text("settled_as"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, (table) => [
+	uniqueIndex("season_credits_charge_idx").on(table.guestChargeId).where(sql`guest_charge_id IS NOT NULL`),
+	uniqueIndex("season_credits_source_ref_idx").on(table.sourceRef).where(sql`source_ref IS NOT NULL`),
+	index("season_credits_open_idx").on(table.playerId).where(sql`applied_invoice_id IS NULL AND settled_at IS NULL`),
+	check("season_credits_credit_check", sql`credit_minor > 0`),
+	check("season_credits_source_check", sql`source = ANY (ARRAY['replacement'::text,'scan_refund'::text,'correction'::text])`),
+	check("season_credits_settled_check", sql`((settled_at IS NULL) AND (settled_as IS NULL)) OR ((settled_at IS NOT NULL) AND (settled_as = ANY (ARRAY['refunded'::text, 'fund'::text])) AND (applied_invoice_id IS NULL))`),
+]);
+
+export const matchdaySettlements = pgTable("matchday_settlements", {
+	matchId: integer("match_id").primaryKey().references(() => matches.id, { onDelete: "cascade" }),
+	expectedMinor: integer("expected_minor").notNull(),
+	paidMinor: integer("paid_minor").notNull(),
+	approvedScans: integer("approved_scans").default(0).notNull(),
+	facilityScans: integer("facility_scans"),
+	note: text().default("").notNull(),
+	recordedBy: text("recorded_by").default("").notNull(),
+	recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, () => [
+	check("matchday_settlements_paid_check", sql`paid_minor >= 0`),
+	check("matchday_settlements_scans_check", sql`facility_scans IS NULL OR facility_scans >= 0`),
+]);
+
+/** 0039: every amount someone owes, kept in sync by triggers (sideline_dues_source). */
+export const dues = pgTable("dues", {
+	adjustmentReason: text("adjustment_reason"),
+	paymentProfile: jsonb("payment_profile"),
+	receiptKey: text("receipt_key").references(() => paymentCashEvents.operationKey, { onDelete: "restrict" }),
+	dueKey: text("due_key").primaryKey(),
+	source: text().notNull(),
+	sourceId: integer("source_id").notNull(),
+	payerPlayerId: integer("payer_player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+	guestId: integer("guest_id"),
+	payee: text().notNull(),
+	payeePlayerId: integer("payee_player_id").references(() => players.id, { onDelete: "set null" }),
+	matchId: integer("match_id").references(() => matches.id, { onDelete: "cascade" }),
+	seasonId: integer("season_id").references(() => seasons.id, { onDelete: "cascade" }),
+	period: text(),
+	amountMinor: integer("amount_minor").notNull(),
+	currency: text().default("PLN").notNull(),
+	status: text().notNull(),
+	dueOn: text("due_on").default("").notNull(),
+	declaredAt: timestamp("declared_at", { withTimezone: true, mode: "string" }),
+	declaredNote: text("declared_note").default("").notNull(),
+	confirmedAt: timestamp("confirmed_at", { withTimezone: true, mode: "string" }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, (table) => [
+	index("dues_payer_idx").on(table.payerPlayerId),
+	index("dues_unconfirmed_idx").on(table.status, table.dueOn).where(sql`status <> 'confirmed'`),
+	index("dues_match_idx").on(table.matchId).where(sql`match_id IS NOT NULL`),
+	check("dues_source_check", sql`source = ANY (ARRAY['match_share'::text, 'season_invoice'::text, 'session_fee'::text, 'replacement'::text, 'adjustment'::text])`),
+	check("dues_payee_check", sql`payee = ANY (ARRAY['group'::text, 'player'::text])`),
+	check("dues_status_check", sql`status = ANY (ARRAY['open'::text, 'declared'::text, 'confirmed'::text])`),
+]);
+
+/** 0039: one row per group-fund money event, kept in sync by triggers (sideline_fund_source). */
+export const fundEntries = pgTable("fund_entries", {
+	entryKey: text("entry_key").primaryKey(),
+	seasonId: integer("season_id").notNull().references(() => seasons.id, { onDelete: "cascade" }),
+	kind: text().notNull(),
+	amountMinor: integer("amount_minor").notNull(),
+	occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "string" }).notNull(),
+	matchId: integer("match_id").references(() => matches.id, { onDelete: "set null" }),
+	note: text().default("").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, (table) => [
+	index("fund_entries_season_idx").on(table.seasonId, table.occurredAt),
+	check("fund_entries_kind_check", sql`kind = ANY (ARRAY['rounding'::text, 'session_fee'::text, 'extension'::text, 'facility_payment'::text, 'adjustment'::text])`),
 ]);
 
 export const fundAdjustments = pgTable("fund_adjustments", {

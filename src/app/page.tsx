@@ -12,9 +12,8 @@ import {
   countActiveSubscribers,
   getSubscriberIdsForMatch,
 } from "@/lib/season-subscriptions";
-import { listPlayerInvoices } from "@/lib/season-billing";
-import { monthLabel, summarizePlayerInvoices } from "@/lib/season-payment-summary";
-import { formatMinor } from "@/lib/format-money";
+import { listPlayerDues } from "@/lib/dues";
+import { bucketDues, clubToday, dueTitle, duePayeeLabel, formatOwed } from "@/lib/dues-summary";
 import { getPlayerRank } from "@/lib/leaderboard";
 import { CountUp } from "@/components/count-up";
 import { getLeaderboardMovement } from "@/lib/score-snapshots";
@@ -82,17 +81,17 @@ export default async function Home() {
   const rankDelta = playerId != null ? (movement?.get(playerId)?.rankDelta ?? null) : null;
 
   const seasonVisible = season != null && (season.visibleToPlayers || isAdmin);
-  const [subscriberIds, mySubscription, takenSeats, invoices, adminCounts, statsCounts, playersAdmin] =
+  const [subscriberIds, mySubscription, takenSeats, adminCounts, statsCounts, playersAdmin, myDues] =
     await Promise.all([
       match && (phase === "open" || phase === "locked")
         ? getSubscriberIdsForMatch(match.id)
         : Promise.resolve(new Set<number>()),
       seasonVisible && playerId != null ? getSubscription(season.id, playerId) : Promise.resolve(null),
       seasonVisible && season.signupOpen ? countActiveSubscribers(season.id) : Promise.resolve(0),
-      seasonVisible && playerId != null ? listPlayerInvoices(season.id, playerId) : Promise.resolve([]),
       isAdmin ? getHomeAdminCounts(match?.id ?? null, seasonVisible ? season.id : null) : Promise.resolve(null),
       statsCountsP,
       playersAdminP,
+      playerId != null ? listPlayerDues(Number(playerId)) : Promise.resolve([]),
     ]);
 
   // ── To do: at most three things the player actually has to act on. ──
@@ -106,14 +105,20 @@ export default async function Home() {
       tone: "emerald",
     });
   }
-  const seasonDue = summarizePlayerInvoices(invoices);
-  if (seasonDue.toSend.length > 0) {
-    const first = seasonDue.toSend[0];
+  // One card for everything the player owes: pot shares, season bills and
+  // session charges (My payments, review §5.3).
+  const duesNow = bucketDues(myDues, clubToday());
+  if (duesNow.toPay.length > 0) {
+    const first = duesNow.toPay[0];
+    const overdue = duesNow.overdue.length;
     todos.push({
-      key: "invoice",
-      href: "/season?tab=payments",
-      title: `Season payment · ${formatMinor(seasonDue.toSendMinor)}`,
-      sub: `For ${seasonDue.toSend.map((i) => monthLabel(i.period)).join(", ")}, due ${fmtDate(first.dueDate)}.`,
+      key: "payments",
+      href: "/payments",
+      title: `Payments · ${formatOwed(duesNow.owedByCurrency)}`,
+      sub:
+        duesNow.toPay.length === 1
+          ? `${dueTitle(first)} · ${duePayeeLabel(first)}.`
+          : `${duesNow.toPay.length} to pay${overdue > 0 ? `, ${overdue} overdue` : ""} · earliest due ${fmtDate(first.dueOn)}.`,
       tone: "amber",
     });
   }
@@ -138,7 +143,14 @@ export default async function Home() {
     }
     if (statsCounts) adminItems.push({ href: "/stats", label: "Stats to review", count: statsCounts.pending });
     if (adminCounts) {
-      adminItems.push({ href: "/admin/accounts?tab=billing", label: "Payments to confirm", count: adminCounts.paymentsToConfirm });
+      // Declared season bills are the only dues players can mark as sent
+      // today, so this already counts every due waiting for confirmation.
+      adminItems.push({ href: "/admin/payments", label: "Payments to confirm", count: adminCounts.paymentsToConfirm });
+      adminItems.push({
+        href: "/admin/payments?source=charges",
+        label: "Unpaid session charges",
+        count: adminCounts.unpaidCharges,
+      });
       adminItems.push({ href: "/season?tab=multisport", label: "MultiSport scans", count: adminCounts.multisportPending });
     }
     if (playersAdmin) adminItems.push({ href: "/players", label: "Password resets", count: playersAdmin.resetRequests.length });

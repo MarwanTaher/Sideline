@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import type { GuestCharge, MatchChargeContext } from "@/lib/season-fund";
 import { formatMinor } from "@/lib/format-money";
 import {
-  generateChargesAction,
   setExtendedAction,
   setChargePaidAction,
   setChargeKindAction,
@@ -21,18 +20,19 @@ export default function SessionCharges({
   context,
   charges,
   subscribers,
+  financialReview = false,
 }: {
   context: MatchChargeContext;
   charges: GuestCharge[];
   subscribers: { playerId: number; name: string }[];
+  financialReview?: boolean;
 }) {
   const router = useRouter();
-  const [genState, genAction, genPending] = useActionState(generateChargesAction, INITIAL);
   const [extState, extAction, extPending] = useActionState(setExtendedAction, INITIAL);
 
   useEffect(() => {
-    if (genState.ok || extState.ok) router.refresh();
-  }, [genState, extState, router]);
+    if (extState.ok) router.refresh();
+  }, [extState, router]);
 
   const extras = charges.filter((c) => c.kind === "extra");
   const collected = extras
@@ -48,8 +48,10 @@ export default function SessionCharges({
       <h2 className="text-sm font-semibold">Session charges (admin)</h2>
       <p className="mt-1 text-xs text-neutral-500">
         Core subscribers are covered by their monthly payment. Everyone else pays{" "}
-        {formatMinor(context.guestRateMinor)} — to the group if they&apos;re an
-        extra player, or to the subscriber they&apos;re covering for.
+        {formatMinor(context.guestRateMinor)}
+        {context.newRules
+          ? " to the group. A replacement from a seat swap credits that subscriber's next bill once paid."
+          : " — to the group if they're an extra player, or to the subscriber they're covering for."}
       </p>
 
       <form action={extAction} className="mt-3 flex flex-wrap items-center gap-2">
@@ -86,20 +88,25 @@ export default function SessionCharges({
         </p>
       ) : null}
 
-      {context.uncharged > 0 ? (
-        <form action={genAction} className="mt-3 flex items-center gap-2">
-          <input type="hidden" name="matchId" value={context.matchId} />
-          <Button type="submit" pending={genPending} pendingLabel="…">
-            Raise charges for {context.uncharged} player
-            {context.uncharged === 1 ? "" : "s"}
-          </Button>
-        </form>
+      {!financialReview && (context.uncharged > 0 || context.stale > 0) ? (
+        <p className="mt-3 text-xs text-neutral-500">
+          {[
+            context.uncharged > 0
+              ? `${context.uncharged} player${context.uncharged === 1 ? "" : "s"} still to charge`
+              : "",
+            context.stale > 0
+              ? `${context.stale} unpaid charge${context.stale === 1 ? "" : "s"} no longer playing`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          {" "}— charges are synced automatically when the matchday is closed.
+        </p>
       ) : null}
-      <FeedbackMessage ok={genState.ok} message={genState.message} className="mt-2" />
 
-      {charges.length === 0 ? (
+      {charges.length === 0 || financialReview ? (
         <p className="mt-3 text-sm text-neutral-500">
-          No non-core players in this match.
+          {financialReview ? "Review frozen participant fees and record actual receipts in the financial review above. Attendance changes do not remove committed no-show fees." : "No non-core players in this match."}
         </p>
       ) : (
         <>
@@ -168,13 +175,20 @@ function ChargeRow({
           </p>
           <p className="text-xs text-neutral-500">
             {charge.kind === "replacement"
-              ? `Pays ${charge.owedToName ?? "a subscriber"} directly`
+              ? charge.newRules
+                ? `Pays the group · ${charge.owedToName ?? "the subscriber"} gets ${formatMinor(charge.amountMinor)} off their next bill once paid`
+                : `Pays ${charge.owedToName ?? "a subscriber"} directly`
               : "Pays the group fund"}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <span className="font-semibold tabular-nums">
-            {formatMinor(charge.amountMinor)}
+            {formatMinor(charge.payableMinor)}
+            {charge.scanCreditMinor > 0 ? (
+              <span className="ml-1 text-xs font-normal text-neutral-500">
+                (MultiSport −{formatMinor(charge.scanCreditMinor)})
+              </span>
+            ) : null}
           </span>
           <form action={paidAction}>
             <input type="hidden" name="chargeId" value={charge.id} />
@@ -185,17 +199,18 @@ function ChargeRow({
               variant={charge.paidAt ? "secondary" : "success"}
               pending={paidPending}
               pendingLabel="…"
+              disabled={charge.paidAt != null}
             >
-              {charge.paidAt ? "Paid" : "Mark paid"}
+              {charge.paidAt ? "Receipt confirmed" : "Confirm receipt"}
             </Button>
           </form>
-          <button
+          {!charge.paidAt ? <button
             type="button"
             onClick={() => setEditing((v) => !v)}
             className="text-xs text-neutral-500 underline underline-offset-2"
           >
             Change
-          </button>
+          </button> : null}
         </div>
       </div>
 
@@ -244,7 +259,17 @@ function ChargeRow({
         </div>
       ) : null}
 
+      {charge.refundDueMinor > 0 ? (
+        <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <span>
+            Late scan benefit of {formatMinor(charge.refundDueMinor)} for {charge.name}.
+            Check the member credit balance and record any actual refund in Season billing.
+          </span>
+        </div>
+      ) : null}
       <FeedbackMessage ok={kindState.ok} message={kindState.message} className="mt-1" />
+      <FeedbackMessage ok={delState.ok} message={delState.message} className="mt-1" />
+      <FeedbackMessage ok={paidState.ok} message={paidState.ok ? "" : paidState.message} className="mt-1" />
     </li>
   );
 }

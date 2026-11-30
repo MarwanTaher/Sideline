@@ -2,12 +2,12 @@
 
 import { useActionState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import type { FundBalance, FundAdjustment } from "@/lib/season-fund";
+import type { FundBalance, FundAdjustment, FundEntry } from "@/lib/season-fund";
+import { fmtDate } from "@/lib/format";
 import type { RoundingLine } from "@/lib/season-billing";
 import { formatMinor } from "@/lib/format-money";
 import {
   addAdjustmentAction,
-  deleteAdjustmentAction,
   type FundActionState,
 } from "@/app/matches/[id]/payments/fund-actions";
 import { Button } from "@/components/ui/button";
@@ -23,11 +23,14 @@ export default function FundAdmin({
   balance,
   adjustments,
   roundingLines,
+  entries = [],
 }: {
   seasonId: number;
   balance: FundBalance;
   adjustments: FundAdjustment[];
   roundingLines: RoundingLine[];
+  /** P3.3: the fund ledger, newest first. */
+  entries?: FundEntry[];
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(addAdjustmentAction, INITIAL);
@@ -38,7 +41,7 @@ export default function FundAdmin({
 
   return (
     <section className="mt-8 rounded-2xl border border-black/[0.06] bg-white p-4 shadow-sm dark:border-white/10 dark:bg-neutral-900">
-      <h2 className="text-sm font-semibold">Group fund</h2>
+      <h2 className="text-sm font-semibold">Legacy surplus estimate</h2>
       <p className="mt-1 text-xs text-neutral-500">
         Built from extra players&apos; session fees and the rounding on monthly
         bills, less what the optional pitch extensions cost. It exists to absorb an
@@ -50,7 +53,7 @@ export default function FundAdmin({
           {formatMinor(balance.balanceMinor)}
         </p>
         <p className="text-[11px] uppercase tracking-wide text-neutral-500">
-          Current balance
+          Surplus estimate, not cash held or spendable fund
         </p>
       </div>
 
@@ -58,8 +61,43 @@ export default function FundAdmin({
         <Line label="Extra players' fees (paid)" value={balance.guestFeesMinor} />
         <Line label="Rounding on paid bills" value={balance.roundingMinor} />
         <Line label="Pitch extensions" value={-balance.extensionCostMinor} />
+        {balance.facilityDifferenceMinor !== 0 ? (
+          <Line label="Facility bills vs expected" value={balance.facilityDifferenceMinor} />
+        ) : null}
         <Line label="Manual adjustments" value={balance.adjustmentsMinor} />
       </ul>
+
+      {balance.derivedBalanceMinor !== balance.balanceMinor ? (
+        <p role="status" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          The ledger says {formatMinor(balance.balanceMinor)}; recomputing from today&apos;s rates
+          gives {formatMinor(balance.derivedBalanceMinor)}. The ledger keeps amounts as they were
+          recorded (e.g. an extension confirmed before its rate changed).
+          Reconcile the difference before relying on either estimate.
+        </p>
+      ) : null}
+
+      {entries.length > 0 ? (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-neutral-500">
+            Fund history ({entries.length})
+          </summary>
+          <ul className="mt-2 divide-y divide-black/5 text-sm dark:divide-white/10">
+            {entries.map((e) => (
+              <li key={e.key} className="flex justify-between gap-3 py-1.5">
+                <span className="min-w-0 truncate">
+                  <span className="text-neutral-500 tabular-nums">{fmtDate(e.occurredAt.slice(0, 10))}</span>{" "}
+                  {FUND_KIND[e.kind]}
+                  {e.note && e.kind === "adjustment" ? ` · ${e.note}` : ""}
+                </span>
+                <span className={`shrink-0 tabular-nums ${e.amountMinor < 0 ? "text-red-600 dark:text-red-400" : ""}`}>
+                  {e.amountMinor > 0 ? "+" : ""}
+                  {formatMinor(e.amountMinor)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {balance.guestFeesOutstandingMinor > 0 ? (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
@@ -68,6 +106,10 @@ export default function FundAdmin({
         </p>
       ) : null}
 
+      <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+        This legacy projection does not include all cash receipts, pitch commitments or member
+        credit liabilities. Do not use manual adjustments to mark a member paid or refunded.
+      </p>
       <form action={formAction} className="mt-4 flex flex-wrap items-end gap-2">
         <input type="hidden" name="seasonId" value={seasonId} />
         <label>
@@ -88,7 +130,8 @@ export default function FundAdmin({
         </Button>
       </form>
       <p className="mt-1 text-xs text-neutral-500">
-        Negative spends from the fund; positive adds to it.
+        Explained legacy correction only. Negative reduces the estimate; positive increases it.
+        This is not a receipt or refund record.
       </p>
       <FeedbackMessage ok={state.ok} message={state.message} className="mt-2" />
 
@@ -146,13 +189,6 @@ function Line({ label, value }: { label: string; value: number }) {
 }
 
 function AdjustmentRow({ adjustment }: { adjustment: FundAdjustment }) {
-  const router = useRouter();
-  const [state, formAction, pending] = useActionState(deleteAdjustmentAction, INITIAL);
-
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
-
   return (
     <li className="flex items-center justify-between gap-3 py-2">
       <div className="min-w-0">
@@ -172,13 +208,16 @@ function AdjustmentRow({ adjustment }: { adjustment: FundAdjustment }) {
           {adjustment.amountMinor < 0 ? "−" : "+"}
           {formatMinor(Math.abs(adjustment.amountMinor))}
         </span>
-        <form action={formAction}>
-          <input type="hidden" name="id" value={adjustment.id} />
-          <Button type="submit" variant="danger" pending={pending} pendingLabel="…">
-            Remove
-          </Button>
-        </form>
+        <span className="text-xs text-neutral-500">Recorded history</span>
       </div>
     </li>
   );
 }
+
+const FUND_KIND: Record<FundEntry["kind"], string> = {
+  rounding: "Rounding on a paid bill",
+  session_fee: "Session fee",
+  extension: "Pitch extension",
+  facility_payment: "Facility bill vs expected",
+  adjustment: "Adjustment",
+};

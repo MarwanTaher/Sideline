@@ -67,7 +67,7 @@ function MatchCard({ m, showHeader }: { m: PlayerPaymentMatch; showHeader: boole
         }`}
       >
         <p className="text-xs font-semibold uppercase tracking-widest opacity-70">
-          {settled ? "Settled" : "To pay"}
+          {settled ? "Recorded paid (not reconciled)" : "To pay"}
         </p>
         <div className="mt-1 flex items-center justify-between gap-3">
           <p className="text-3xl font-extrabold tabular-nums">{fmt(shown)}</p>
@@ -107,15 +107,9 @@ function MatchCard({ m, showHeader }: { m: PlayerPaymentMatch; showHeader: boole
               disabled
               className="flex w-full cursor-not-allowed items-center justify-center rounded-xl bg-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
             >
-              ✓ Paid
+              Recorded paid
             </button>
-            <button
-              type="submit"
-              disabled={pending}
-              className="mx-auto block min-h-9 text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-600 disabled:opacity-50 dark:hover:text-neutral-200"
-            >
-              {pending ? "Saving…" : "Not paid yet? Undo"}
-            </button>
+            <p className="text-center text-xs text-neutral-500">Contact an admin if this record needs correction.</p>
           </>
         ) : (
           <div className="flex gap-2">
@@ -144,25 +138,7 @@ function MatchCard({ m, showHeader }: { m: PlayerPaymentMatch; showHeader: boole
   );
 }
 
-export function PaymentsPlayer({ matches }: { matches: PlayerPaymentMatch[] }) {
-  if (matches.length === 0) {
-    return (
-      <p className="mt-6 rounded-xl border border-black/10 p-4 text-sm text-neutral-500 dark:border-white/10">
-        No open payments right now. When an admin opens payments for a match you played
-        in, your share will appear here.
-      </p>
-    );
-  }
-  return (
-    <div className="mt-6 space-y-8">
-      {matches.map((m) => (
-        <MatchCard key={m.matchId} m={m} showHeader />
-      ))}
-    </div>
-  );
-}
-
-/** Single-match variant used inside a match's Payments tab. */
+/** One match's pot, used on the player's Payments page. */
 export function PaymentsPlayerMatch({ match }: { match: PlayerPaymentMatch }) {
   return (
     <div className="mt-4">

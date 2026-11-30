@@ -30,7 +30,8 @@ See the [project roadmap](ROADMAP.md) for planned features and improvements.
 
 - Node.js 20.9 or newer and npm.
 - For the running application: a dedicated development Neon database
-  with the reviewed schema and SQL migrations through `0037` already applied.
+  with the reviewed schema through `0037` and this branch's payment migrations
+  `0038`, `0039`, then `0048` already applied (see payment release safeguards below).
 - An existing development admin account. Registration creates an inactive player
   who needs admin approval; there is no automatic first-admin bootstrap or bundled
   demo password. An empty database requires maintainer provisioning first.
@@ -73,6 +74,67 @@ Do not run migrations against an unverified connection. The SQL files in
 `drizzle/` are reviewed migrations, not an automatic installation or seed command.
 No migrations run as part of `npm run dev` or the database-free test gate.
 
+### Payment redesign release safeguards
+
+The payment-only branch reuses the `873736a` payment milestone, not the
+multi-group platform work from the tip of `ai_dev`. Its reviewed migration order is
+[0038](drizzle/0038_season_payment_rules.sql),
+[0039](drizzle/0039_payments_ledger.sql),
+[0048](drizzle/0048_payment_history_guards.sql),
+[0049](drizzle/0049_payment_financial_facts.sql),
+[0050](drizzle/0050_payment_matchday_flow.sql), then
+[0051](drizzle/0051_payment_corrections_and_review.sql).
+Numbers 0040-0047 are reserved for the separate platform branch, not missing
+dependencies. These migrations target the single-group schema, not the unfinished
+multi-group schema.
+
+These payment migrations have **not been applied as part of this implementation**.
+Before deployment, obtain explicit database/deployment approval, verify the target
+schema and existing migration state, reconcile historical bills and cash, and
+agree the financial cutover. Rehearse on an explicitly approved non-production
+database with fictional or anonymized fixtures first. Freeze affected writes and
+apply each migration's breakpoint-separated statements in one atomic transaction;
+the existing sequential migration script does not provide that transaction.
+Do not split PostgreSQL function bodies on semicolons or rerun older migrations
+over the later corrected views/functions.
+
+The branch now includes actual whole-bill receipts, exact credit allocations,
+refund requests/transfers, member-consented donations, held unmatched receipts,
+cash checkpoints, financial lock snapshots and durable match billing jobs.
+Admin Payments provides archived-season selection, season-scoped balances and
+a consolidated all-season PLN bank/cash reconciliation with distinct checkpoints.
+Unmatched money is
+held outside available funds until assigned to whole bills or actually returned;
+it is not a partial-payment wallet. Refund requests reserve credit from automatic
+billing until resolved/cancelled.
+
+Historical paid flags are not invented cash receipts. The old fund remains a
+separate surplus estimate. Audited corrections preview cash, member liability,
+pitch reserve and available-fund changes. Admins explicitly choose member recovery
+through a separate whole bill or absorption through the group fund. Incorrect
+receipt/refund records have linked reversals; real transfers must use the actual
+refund/receipt workflows instead. Paid history is never rewritten.
+
+Issued unpaid bill errors use immutable offsets: remove outstanding debt first,
+then restore only evidenced credit already consumed. Sent declarations must be
+resolved first. Original pricing stays intact, and later receipts must match the
+reduced whole bill exactly. Ambiguous historical settlements and unmatched-cash
+record reversals remain blocked for reconciliation rather than invented recovery.
+
+Facility review records app-approved versus vendor-accepted scans, the vendor
+bill, actual payments and reasoned variance resolution separately. Stale reviews
+cannot silently reduce a known vendor obligation. Searchable audit history has
+date/member/season filters and pagination; players only see their own facts, never
+unpublished draft changes. Admins configure next-month draft preparation on days
+1-28 (default 25), independently of overdue reminders. Draft refresh preserves
+before/after pricing evidence; publication refuses already-past due dates.
+
+For consolidation, opening funds must be distinct, not another season's carried
+closing balance. A checkpoint records the ledger position then; it neither creates
+cash nor removes discrepancies. Local PGlite rehearsal is not a substitute for an
+approved PostgreSQL concurrency rehearsal and signed-in UI acceptance.
+See the [redesign plan and implementation status](docs/PAYMENTS_REDESIGN_PLAN.md).
+
 Once the development database and account have been provisioned:
 
 ```bash
@@ -96,7 +158,7 @@ It also checks local payment-QR payloads and score-snapshot revision/completenes
 `npm run build` runs this gate before compiling Next.js, including on Vercel.
 The separate `test:scoring` and `test:awards` golden suites require database
 configuration and are deliberately not run by the database-free gate.
-Match automation SQL tests run in an isolated in-memory PGlite database with
+Match automation and payment SQL tests run in an isolated in-memory PGlite database with
 fictional fixtures; they do not load environment files, use `DATABASE_URL`, or
 contact Neon.
 
@@ -128,8 +190,9 @@ The local snapshot directory is ignored and must never be committed or shared.
 
 ### Preview integration tests
 
-Use an explicitly approved Preview database with the reviewed migrations through
-`0037` already applied. Point the local `.env.local` at **Preview, never
+Use an explicitly approved Preview database with the reviewed baseline through
+`0037` and this branch's payment prerequisites above already applied.
+Point the local `.env.local` at **Preview, never
 production**, and ensure Preview has no registered push devices. The following
 PowerShell opt-ins must identify that same approved host:
 

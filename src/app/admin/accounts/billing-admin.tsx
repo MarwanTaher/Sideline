@@ -1,5 +1,7 @@
 "use client";
 
+import { clubToday } from "@/lib/dues-summary";
+
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
@@ -7,6 +9,7 @@ import type {
   SeasonBillingSummary,
   SeasonRates,
   SeasonPaymentDetails,
+  SeatCapGap,
   WithdrawnInvoiceWarning,
 } from "@/lib/season-billing";
 import type { LeftoverCredit, MultisportScan } from "@/lib/multisport";
@@ -14,7 +17,6 @@ import { isCreditStranded } from "@/lib/multisport-rules";
 import { formatMinor } from "@/lib/format-money";
 import {
   generateInvoicesAction,
-  setInvoicePaidAction,
   setPlayingDaysAction,
   deleteInvoiceAction,
   setInvoiceHiddenAction,
@@ -22,14 +24,15 @@ import {
   reviewScanAction,
   saveRatesAction,
   savePaymentDetailsAction,
-  confirmDeclaredInvoicesAction,
   sendInvoiceReminderAction,
+  publishDraftsAction,
   type BillingActionState,
 } from "./billing-actions";
 import { Button } from "@/components/ui/button";
 import { FeedbackMessage } from "@/components/ui/banner";
 import { matchLabel } from "@/lib/format";
 import { DesktopSplit } from "@/components/ui/desktop-split";
+import { FinanceForm } from "@/app/admin/payments/finance-form";
 
 const INITIAL: BillingActionState = { ok: false, message: "" };
 
@@ -50,7 +53,10 @@ export default function BillingAdmin({
   withdrawnWarnings,
   leftoverCredits,
   seasonEndDate,
+  seatGap,
+  fundBalanceMinor,
   fund,
+  canConfigureRules,
 }: {
   seasonId: number;
   seasonName: string;
@@ -65,19 +71,26 @@ export default function BillingAdmin({
   withdrawnWarnings: WithdrawnInvoiceWarning[];
   leftoverCredits: LeftoverCredit[];
   seasonEndDate: string | null;
+  /** Uncovered pitch cost for the period when seats are empty (decision 5). */
+  seatGap: SeatCapGap | null;
+  fundBalanceMinor: number;
   /** Group fund panel; below the billing card, or in the right column on xl+. */
   fund?: React.ReactNode;
+  canConfigureRules: boolean;
 }) {
   const router = useRouter();
   const [genState, genAction, genPending] = useActionState(generateInvoicesAction, INITIAL);
-  const [confirmState, confirmAction, confirmPending] = useActionState(
-    confirmDeclaredInvoicesAction,
-    INITIAL,
-  );
+  const [pubState, pubAction, pubPending] = useActionState(publishDraftsAction, INITIAL);
+  const drafts = invoices.filter((i) => i.isDraft);
+  const today = clubToday();
+  const dueSuggestion = new Date(`${today}T12:00:00Z`);
+  dueSuggestion.setUTCDate(dueSuggestion.getUTCDate()+7);
+  const originalDue = drafts[0]?.dueDate ?? `${period}-${String(rates.paymentDueDay).padStart(2,"0")}`;
+  const hasPastDueDraft = drafts.some((draft) => draft.dueDate<today);
 
   useEffect(() => {
-    if (genState.ok || confirmState.ok) router.refresh();
-  }, [genState, confirmState, router]);
+    if (genState.ok || pubState.ok) router.refresh();
+  }, [genState, pubState, router]);
 
   return (
     <DesktopSplit
@@ -86,7 +99,9 @@ export default function BillingAdmin({
           {/* xl+: rates and transfer details move next to the invoices. */}
           <section className="hidden rounded-2xl border border-black/[0.06] bg-white p-4 shadow-sm xl:mt-8 xl:block dark:border-white/10 dark:bg-neutral-900">
             <h2 className="text-sm font-semibold">Billing settings</h2>
-            <RatesForm seasonId={seasonId} rates={rates} compact />
+            {canConfigureRules ? <RatesForm seasonId={seasonId} rates={rates} compact /> : (
+              <p className="mt-2 text-xs text-neutral-500">Contract rates and rules are managed by a super-admin.</p>
+            )}
             <PaymentDetailsForm seasonId={seasonId} details={paymentDetails} compact />
           </section>
           {fund}
@@ -101,8 +116,40 @@ export default function BillingAdmin({
         whether they play or not.
       </p>
 
+      {drafts.length > 0 ? (
+        <form
+          action={pubAction}
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/40 bg-sky-50/60 p-3 text-sm dark:bg-sky-950/20"
+        >
+          <input type="hidden" name="seasonId" value={seasonId} />
+          <input type="hidden" name="period" value={period} />
+          <input type="hidden" name="preview" value={JSON.stringify(drafts.map((invoice) => ({
+            id: invoice.id,credit: invoice.creditMinor,gross: invoice.grossMinor,due: invoice.dueDate,
+          })))} />
+          <span>
+            <span className="font-semibold">{drafts.length} draft invoice{drafts.length === 1 ? "" : "s"}</span>{" "}
+            for {period} were created automatically and are not visible to players yet. Check them, then
+            publish; MultiSport and replacement credit is applied when you do.
+          </span>
+          <label className="text-xs"><input required type="checkbox" name="reviewed" /> I reviewed the members, gross amounts, exact credits and due dates below.</label>
+          {hasPastDueDraft ? <p role="status">A draft deadline has passed. Refresh drafts with a current or future due date before publication.</p> : null}
+          <Button type="submit" disabled={hasPastDueDraft} pending={pubPending} pendingLabel="Publishing…">
+            Publish {drafts.length}
+          </Button>
+          <FeedbackMessage ok={pubState.ok} message={pubState.message} className="w-full" />
+        </form>
+      ) : (
+        <FeedbackMessage ok={pubState.ok} message={pubState.message} className="mt-2" />
+      )}
+
+      {seatGap && seatGap.gapMinor > 0 ? (
+        <SeatGapWarning gap={seatGap} fundBalanceMinor={fundBalanceMinor} />
+      ) : null}
+
       <div className="xl:hidden">
-        <RatesForm seasonId={seasonId} rates={rates} />
+        {canConfigureRules ? <RatesForm seasonId={seasonId} rates={rates} /> : (
+          <p className="mt-3 text-xs text-neutral-500">Contract rates and rules are managed by a super-admin.</p>
+        )}
         <PaymentDetailsForm seasonId={seasonId} details={paymentDetails} />
       </div>
 
@@ -118,25 +165,17 @@ export default function BillingAdmin({
             className={inputCls}
           />
         </label>
+        <label><span className="block text-xs text-neutral-500">Reviewed due date (including late-start exceptions)</span>
+          <input required type="date" name="dueDate" min={today} defaultValue={originalDue<today ? dueSuggestion.toISOString().slice(0,10) : originalDue}
+            className={inputCls} />
+        </label>
         <Button type="submit" pending={genPending} pendingLabel="Raising…">
-          Raise invoices
+          Prepare / refresh drafts
         </Button>
       </form>
       <FeedbackMessage ok={genState.ok} message={genState.message} className="mt-2" />
       {invoices.some((invoice) => invoice.declaredPaidAt && !invoice.paidAt) ? (
-        <form action={confirmAction} className="mt-2 flex flex-wrap items-center gap-2">
-          <input type="hidden" name="seasonId" value={seasonId} />
-          <input type="hidden" name="period" value={period} />
-          <Button
-            type="submit"
-            variant="success"
-            pending={confirmPending}
-            pendingLabel="Confirming…"
-          >
-            Confirm all declared payments for {period}
-          </Button>
-          <FeedbackMessage ok={confirmState.ok} message={confirmState.message} />
-        </form>
+        <p className="mt-2 text-sm"><a className="underline" href="/admin/payments">Record actual receipts in the payment inbox.</a></p>
       ) : null}
 
       {periods.length > 0 ? (
@@ -144,7 +183,7 @@ export default function BillingAdmin({
           {periods.map((p) => (
             <a
               key={p}
-              href={`/admin/accounts?tab=billing&period=${p}`}
+              href={`/admin/payments?tab=billing&season=${seasonId}&period=${p}`}
               className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                 p === period
                   ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
@@ -160,12 +199,13 @@ export default function BillingAdmin({
       {summary.invoices > 0 ? (
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
           <Stat label="Invoices" value={String(summary.invoices)} />
-          <Stat label="Paid" value={`${summary.paid}/${summary.invoices}`} />
+          <Stat label="Settled" value={`${summary.paid}/${summary.invoices}`} />
           <Stat label="Due" value={formatMinor(summary.dueMinor)} />
-          <Stat label="Collected" value={formatMinor(summary.collectedMinor)} />
+          <Stat label="Invoice cash" value={formatMinor(summary.collectedMinor)} />
           <Stat label="Rounding" value={`+${formatMinor(summary.roundingMinor)}`} />
         </div>
       ) : null}
+      <p className="mt-2 text-xs text-neutral-500">Bill-status totals preserve history; they are not a bank balance. Use verified cash and reconciliation above, including linked corrections.</p>
 
       {invoices.length === 0 ? (
         <p className="mt-4 text-sm text-neutral-500">
@@ -237,7 +277,7 @@ export default function BillingAdmin({
 
       {leftoverCredits.length > 0 ? (
         <div className="mt-5 border-t border-black/5 pt-4 dark:border-white/5">
-          <h3 className="text-sm font-medium">Unused MultiSport credit</h3>
+          <h3 className="text-sm font-medium">Unused credit (MultiSport and replacements)</h3>
           <p className="mt-1 text-xs text-neutral-500">
             Approved credit comes off the player&apos;s next bill, only as much as the bill can
             take; the rest waits for the following one. When no bill is coming (withdrawn, or the
@@ -335,6 +375,28 @@ function RatesForm({
           defaultValue={String(rates.extensionMinExtra)}
           type="number"
         />
+        <label className={compact ? "col-span-2" : "sm:col-span-3"}>
+          <span className="block text-xs text-neutral-500">Split the monthly pitch cost</span>
+          <select name="splitMode" defaultValue={rates.splitMode} className={`${inputCls} w-full`}>
+            <option value="cap">By seat cap — fixed price, empty seats come from the fund</option>
+            <option value="active">By active subscribers — always covered, price varies</option>
+          </select>
+        </label>
+        <label className={compact ? "col-span-2" : "sm:col-span-3"}>
+          <span className="block text-xs text-neutral-500">
+            New season rules from (replacements pay the group and credit the subscriber;
+            non-core scans reduce that session&apos;s fee). Empty = old rules.
+          </span>
+          <input
+            type="date"
+            name="newRulesFrom"
+            defaultValue={rates.newRulesFrom ?? ""}
+            className={`${inputCls} w-full`}
+          />
+          <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">
+            Set only after production runs this version. Earlier matches keep the old rules.
+          </span>
+        </label>
         <p className={`text-xs text-neutral-500 ${compact ? "col-span-2" : "sm:col-span-3"}`}>
           Applies to invoices and charges raised from now on. Anything already
           raised keeps the rate it was billed at.
@@ -512,7 +574,6 @@ function InvoiceRow({
   ratesChangedAt: string | null;
 }) {
   const router = useRouter();
-  const [paidState, paidAction, paidPending] = useActionState(setInvoicePaidAction, INITIAL);
   const [daysState, daysAction, daysPending] = useActionState(setPlayingDaysAction, INITIAL);
   const [delState, delAction, delPending] = useActionState(deleteInvoiceAction, INITIAL);
   const [hideState, hideAction, hidePending] = useActionState(setInvoiceHiddenAction, INITIAL);
@@ -520,8 +581,8 @@ function InvoiceRow({
   const hidden = invoice.hiddenAt != null;
 
   useEffect(() => {
-    if (paidState.ok || daysState.ok || delState.ok || hideState.ok) router.refresh();
-  }, [paidState, daysState, delState, hideState, router]);
+    if (daysState.ok || delState.ok || hideState.ok) router.refresh();
+  }, [daysState, delState, hideState, router]);
 
   return (
     <li className={`py-2.5 text-sm ${hidden ? "opacity-60" : ""}`}>
@@ -529,12 +590,18 @@ function InvoiceRow({
         <div className="min-w-0">
           <p className="font-medium">
             {invoice.name}
-            {hidden ? (
+            {invoice.isDraft ? (
+              <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                draft
+              </span>
+            ) : hidden ? (
               <span className="ml-2 rounded bg-neutral-200 px-1.5 py-0.5 text-xs font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                 hidden from player
               </span>
             ) : null}
-            {invoice.paidAt ? (
+            {invoice.totalMinor === 0 && !invoice.isDraft ? (
+              <span className="ml-2 text-xs text-emerald-700 dark:text-emerald-300">Settled by credit / no payment due</span>
+            ) : invoice.paidAt ? (
               <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                 paid
               </span>
@@ -555,9 +622,16 @@ function InvoiceRow({
               ? ` → ${formatMinor(invoice.chargedMinor)} (+${formatMinor(invoice.roundingMinor)})`
               : ""}
             {invoice.creditMinor > 0
-              ? ` · MultiSport −${formatMinor(invoice.creditMinor)}`
+              ? ` · Credit −${formatMinor(invoice.creditMinor)}`
               : ""}
+            {invoice.correctionMinor ? ` - reviewed correction ${formatMinor(invoice.correctionMinor)}` : ""}
           </p>
+          {invoice.isDraft && invoice.draftBefore ? <p className="mt-1 text-xs text-sky-700 dark:text-sky-300">
+            Last draft refresh: {invoice.draftBefore.playing_days} days at {formatMinor(invoice.draftBefore.day_rate_minor)} / {invoice.draftBefore.split_between},
+            {" "}{formatMinor(invoice.draftBefore.gross_minor)}, due {invoice.draftBefore.due_date}
+            {" -> "}{invoice.playingDays} days at {formatMinor(invoice.dayRateMinor)} / {invoice.splitBetween},
+            {" "}{formatMinor(invoice.grossMinor)}, due {invoice.dueDate}. Exact credit is previewed separately above.
+          </p> : null}
           {ratesChangedAt &&
           invoice.createdAt &&
           Date.parse(invoice.createdAt) < Date.parse(ratesChangedAt) ? (
@@ -568,26 +642,16 @@ function InvoiceRow({
         </div>
         <div className="flex items-center gap-2">
           <span className="font-semibold tabular-nums">{formatMinor(invoice.totalMinor)}</span>
-          <form action={paidAction}>
-            <input type="hidden" name="invoiceId" value={invoice.id} />
-            <input type="hidden" name="paid" value={invoice.paidAt ? "false" : "true"} />
-            <Button
-              type="submit"
-              variant={invoice.paidAt ? "secondary" : "success"}
-              pending={paidPending}
-              pendingLabel="…"
-            >
-              {invoice.paidAt ? "Undo" : "Mark paid"}
-            </Button>
-          </form>
-          <button
+          {!invoice.paidAt && invoice.totalMinor > 0 && !invoice.isDraft && !hidden ? <FinanceForm kind="receipt" label="Record actual receipt"
+            bills={[{ key: `invoice:${invoice.id}`,amount: invoice.totalMinor,currency: "PLN" }]} defaultAmount={invoice.totalMinor} /> : null}
+          {invoice.isDraft ? <button
             type="button"
             onClick={() => setEditing((v) => !v)}
             aria-expanded={editing}
             className="text-xs text-neutral-500 underline underline-offset-2"
           >
             Manage
-          </button>
+          </button> : null}
         </div>
       </div>
 
@@ -617,7 +681,7 @@ function InvoiceRow({
               {hidden ? "Show to player" : "Hide from player"}
             </Button>
           </form>
-          <form
+          {invoice.isDraft ? <form
             action={delAction}
             onSubmit={(e) => {
               if (!window.confirm(`Delete ${invoice.name}'s ${invoice.period} invoice? This can't be undone.`)) {
@@ -629,7 +693,7 @@ function InvoiceRow({
             <Button type="submit" variant="danger" pending={delPending} pendingLabel="…">
               Delete
             </Button>
-          </form>
+          </form> : null}
           <p className="w-full text-xs text-neutral-500">
             Hidden invoices disappear from the player&apos;s Payments and Home, get no
             reminders and drop out of &ldquo;Who still owes&rdquo;. MultiSport credit on an
@@ -686,7 +750,15 @@ function LeftoverCreditRow({
             )}
           </p>
           <p className="text-xs text-neutral-500">
-            {credit.scans} scan{credit.scans === 1 ? "" : "s"} · {formatMinor(credit.creditMinor)}
+            {[
+              credit.scans > 0 ? `${credit.scans} scan${credit.scans === 1 ? "" : "s"}` : "",
+              credit.replacementCredits > 0
+                ? `${credit.replacementCredits} replacement${credit.replacementCredits === 1 ? "" : "s"}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" + ")}{" "}
+            · {formatMinor(credit.creditMinor)}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -747,5 +819,32 @@ function ScanRow({ scan }: { scan: MultisportScan }) {
         </form>
       </div>
     </li>
+  );
+}
+
+function SeatGapWarning({
+  gap,
+  fundBalanceMinor,
+}: {
+  gap: SeatCapGap;
+  fundBalanceMinor: number;
+}) {
+  return (
+    <div
+      role="status"
+      className="mt-3 rounded-xl border border-amber-500/40 bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20"
+    >
+      <p className="font-semibold">
+        {gap.emptySeats} empty seat{gap.emptySeats === 1 ? "" : "s"} →{" "}
+        {formatMinor(gap.gapMinor)} uncovered for {gap.period}
+      </p>
+      <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+        {gap.activeSubscribers} of {gap.subscriberCap} subscribers raise{" "}
+        {formatMinor(gap.invoicedMinor)} towards the {formatMinor(gap.costMinor)} pitch
+        cost ({gap.playingDays} playing day{gap.playingDays === 1 ? "" : "s"}).
+        The legacy surplus estimate is {formatMinor(fundBalanceMinor)}, not available cash.
+        Reconcile cash, pitch commitments and member credits before covering this gap.
+      </p>
+    </div>
   );
 }
