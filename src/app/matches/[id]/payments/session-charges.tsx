@@ -27,12 +27,7 @@ export default function SessionCharges({
   subscribers: { playerId: number; name: string }[];
   financialReview?: boolean;
 }) {
-  const router = useRouter();
   const [extState, extAction, extPending] = useActionState(setExtendedAction, INITIAL);
-
-  useEffect(() => {
-    if (extState.ok) router.refresh();
-  }, [extState, router]);
 
   const extras = charges.filter((c) => c.kind === "extra");
   const collected = extras

@@ -25,35 +25,33 @@ import { MatchFinanceReview } from "@/app/admin/payments/match-finance-review";
 
 /** Everything the admin manages for one match's payments. */
 export async function MatchPaymentsAdmin({ matchId }: { matchId: number }) {
-  const seasonMatch = await isSeasonMatch(matchId);
-  return seasonMatch ? <SessionChargesSection matchId={matchId} /> : <AdminSection matchId={matchId} />;
+  const [seasonMatch, season] = await Promise.all([isSeasonMatch(matchId), getSubscriptionSeasonForMatch(matchId)]);
+  if (!seasonMatch) return <AdminSection matchId={matchId} />;
+  if (!season) return null;
+  // Siblings render in parallel: the review and the extension control load together.
+  return (
+    <>
+      <MatchFinanceReview matchId={matchId} seasonId={season.id} />
+      <ExtensionSection matchId={matchId} seasonId={season.id} />
+    </>
+  );
 }
 
-/**
- * Only meaningful on a match linked to a subscription season (`season_id`),
- * the same test the charges and the pot use; silent everywhere else.
- */
-async function SessionChargesSection({ matchId }: { matchId: number }) {
-  const season = await getSubscriptionSeasonForMatch(matchId);
-  if (!season) return null;
-
+async function ExtensionSection({ matchId, seasonId }: { matchId: number; seasonId: number }) {
   const [context, charges, subscribers] = await Promise.all([
     getMatchChargeContext(matchId),
     listGuestCharges(matchId),
-    listSubscribers(season.id),
+    listSubscribers(seasonId),
   ]);
   if (!context) return null;
 
   return (
-    <>
-      <MatchFinanceReview matchId={matchId} seasonId={season.id} />
-      <SessionCharges
-        financialReview
-        context={context}
-        charges={charges}
-        subscribers={subscribers.map((s) => ({ playerId: s.playerId, name: s.name }))}
-      />
-    </>
+    <SessionCharges
+      financialReview
+      context={context}
+      charges={charges}
+      subscribers={subscribers.map((s) => ({ playerId: s.playerId, name: s.name }))}
+    />
   );
 }
 

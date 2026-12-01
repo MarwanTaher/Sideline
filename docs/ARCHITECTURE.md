@@ -190,7 +190,7 @@ PGlite tests execute the migration in isolated memory without deployment writes.
 
 ### Payment redesign (local, release-gated)
 
-Migrations 0048-0053 build on the single-group 0038/0039 payment milestone;
+Migrations 0048-0054 build on the single-group 0038/0039 payment milestone;
 they are not the separate platform migrations. `dues` remains the operational
 read model. `payment-accounting` uses immutable actual cash events, whole-bill
 receipt lines, exact credit uses and timestamped cash

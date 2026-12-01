@@ -1,8 +1,7 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { fmtDate } from "@/lib/format";
 import { dueTitle, formatDueAmount, type Due } from "@/lib/dues-summary";
 import { rejectDeclarationAction, remindDueAction, type InboxActionState } from "./actions";
@@ -86,13 +85,9 @@ export function InboxSection({
 }
 
 function InboxRow({ due, mode }: { due: Due; mode: Mode }) {
-  const router = useRouter();
   const [operation, setOperation] = useState<Operation | null>(null);
   const [rejectState, rejectAction, rejectPending] = useActionState(rejectDeclarationAction, INITIAL);
   const [remindState, remindAction, remindPending] = useActionState(remindDueAction, INITIAL);
-  useEffect(() => {
-    if (rejectState.ok) router.refresh();
-  }, [rejectState, router]);
 
   const href =
     due.source === "season_invoice"

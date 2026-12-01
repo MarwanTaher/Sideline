@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useActionState, useState } from "react";
 import type { ReceiptBill } from "@/lib/payment-accounting";
+import { submitKeepingValues } from "@/lib/submit-keeping-values";
 import { financeAction, type FinanceActionState } from "./finance-actions";
 import { Button, type ButtonVariant } from "@/components/ui/button";
 import { FeedbackMessage } from "@/components/ui/banner";
@@ -72,12 +72,8 @@ export function FinancePanel({
   className = "",
   ...f
 }: FinanceFields & { operation: Operation; onCancel?: () => void; className?: string }) {
-  const router = useRouter();
   const [state, action, pending] = useActionState(financeAction, INITIAL);
   const [when, setWhen] = useState(operation.when);
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
 
   const checkpoint = f.kind === "checkpoint" || f.kind === "bank-checkpoint";
   const today = localDate(operation.when);
@@ -85,7 +81,7 @@ export function FinancePanel({
 
   return (
     <form
-      action={action}
+      onSubmit={submitKeepingValues(action)}
       className={`w-full basis-full rounded-xl border border-black/10 bg-neutral-50 p-3 text-sm dark:border-white/10 dark:bg-neutral-950/50 ${className}`.trim()}
     >
       <input type="hidden" name="kind" value={f.kind} />
@@ -152,11 +148,9 @@ export function FinancePanel({
           </label>
         ) : null}
         <label className="block sm:col-span-3">
-          <span className="text-xs font-medium text-neutral-500">Note</span>
+          <span className="text-xs font-medium text-neutral-500">Note (optional)</span>
           <input
-            required
             name="reference"
-            minLength={f.kind === "bank-checkpoint" ? 5 : 3}
             maxLength={300}
             defaultValue={f.defaultReference ?? ""}
             placeholder="Transfer title, or a short note"
@@ -165,8 +159,8 @@ export function FinancePanel({
         </label>
         {f.kind === "refund" ? (
           <label className="block sm:col-span-3">
-            <span className="text-xs font-medium text-neutral-500">Why</span>
-            <input required name="note" minLength={3} maxLength={300} placeholder="e.g. left the group" className={field} />
+            <span className="text-xs font-medium text-neutral-500">Why (optional)</span>
+            <input name="note" maxLength={300} placeholder="e.g. left the group" className={field} />
           </label>
         ) : null}
         {f.kind === "bank-checkpoint" ? (

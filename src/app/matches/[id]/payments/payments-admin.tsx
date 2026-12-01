@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState, useActionState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useActionState, useTransition } from "react";
 import {
   saveDetailsAction,
   saveTotalAction,
@@ -29,16 +28,8 @@ const INITIAL: PaymentActionState = { ok: false, message: "" };
 const inputCls =
   "mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm dark:border-white/15 dark:bg-neutral-900";
 
-function useRefreshOnOk(state: PaymentActionState) {
-  const router = useRouter();
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
-}
-
 function TotalForm({ matchId, total, currency }: { matchId: number; total: number; currency: string }) {
   const [state, action, pending] = useActionState(saveTotalAction, INITIAL);
-  useRefreshOnOk(state);
   return (
     <form action={action} className="rounded-xl border border-black/10 p-4 dark:border-white/10">
       <input type="hidden" name="matchId" value={matchId} />
@@ -70,7 +61,6 @@ function FinalizeForm({
   money: (n: number) => string;
 }) {
   const [state, action, pending] = useActionState(finalizeShareAction, INITIAL);
-  useRefreshOnOk(state);
   const finalized = finalShare != null;
   return (
     <form
@@ -99,8 +89,7 @@ function FinalizeForm({
 }
 
 function ActivateForm({ matchId, active }: { matchId: number; active: boolean }) {
-  const [state, action, pending] = useActionState(setPaymentsActiveAction, INITIAL);
-  useRefreshOnOk(state);
+  const [, action, pending] = useActionState(setPaymentsActiveAction, INITIAL);
   return (
     <form
       action={action}
@@ -133,7 +122,6 @@ function ActivateForm({ matchId, active }: { matchId: number; active: boolean })
 
 function DetailsForm({ matchId, meta }: { matchId: number; meta: PaymentMeta }) {
   const [state, action, pending] = useActionState(saveDetailsAction, INITIAL);
-  useRefreshOnOk(state);
   return (
     <form action={action} className="rounded-xl border border-black/10 p-4 dark:border-white/10">
       <input type="hidden" name="matchId" value={matchId} />
@@ -201,7 +189,6 @@ function PaidToggle({
   paid: boolean;
 }) {
   const [state, action, pending] = useActionState(togglePaidAction, INITIAL);
-  useRefreshOnOk(state);
   return (
     <form action={action}>
       <input type="hidden" name="matchId" value={matchId} />
@@ -233,7 +220,6 @@ function GuestPaidToggle({
   paid: boolean;
 }) {
   const [state, action, pending] = useActionState(toggleGuestPaidAction, INITIAL);
-  useRefreshOnOk(state);
   return (
     <form action={action}>
       <input type="hidden" name="matchId" value={matchId} />

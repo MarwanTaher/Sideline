@@ -1,7 +1,6 @@
 "use client";
 
-import { useActionState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useActionState } from "react";
 import { paymentQrPayload } from "@/lib/payment-qr";
 import { formatOwed } from "@/lib/dues-summary";
 import { CopyButton, CopyField } from "@/components/ui/copy-field";
@@ -46,11 +45,7 @@ export function PayGroup({
   /** Paid to a teammate directly: there are no group account details. */
   directTo?: string;
 }) {
-  const router = useRouter();
   const [state, action, pending] = useActionState(declarePaymentsAction, INITIAL);
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
 
   const hasDetails = Boolean(recipient || account);
   const qr = account ? paymentQrPayload(account, recipient ?? "", reference, amountMinor) : null;

@@ -126,6 +126,10 @@ backup, write-freeze and opening-review safeguards.
   themselves ("Scanned"), and the venue check accepts whatever scan count the
   admin enters, even above the scans reported in the app. Unclaimed venue
   discounts lower the venue cost and so stay with the group.
+- Follow-up 0054: the venue check captures a missing lock snapshot itself and
+  falls back to the season scan rate. Payment notes and reasons are optional
+  (sensible defaults are stored), forms keep typed values after saving or an
+  error, and saves no longer trigger a second full page refresh.
 
 Do not mark all release acceptance checks complete:
 

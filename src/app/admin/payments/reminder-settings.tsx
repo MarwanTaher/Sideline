@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { paymentReminderSettingsAction } from "./finance-actions";
+import { submitKeepingValues } from "@/lib/submit-keeping-values";
 import { Button } from "@/components/ui/button";
 import { FeedbackMessage } from "@/components/ui/banner";
 
@@ -11,7 +12,7 @@ const field =
 export function PaymentReminderSettings({ days, draftDay }: { days: number; draftDay: number }) {
   const [state, action, pending] = useActionState(paymentReminderSettingsAction, { ok: false, message: "" });
   return (
-    <form action={action} className="space-y-3 text-sm">
+    <form onSubmit={submitKeepingValues(action)} className="space-y-3 text-sm">
       <label className="block">
         Prepare next month&apos;s draft bills on day
         <input required name="draftDay" type="number" min={1} max={28} defaultValue={draftDay} className={field} />

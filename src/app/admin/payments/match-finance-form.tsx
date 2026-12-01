@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useActionState, useState } from "react";
 import { matchFinanceAction } from "./match-finance-actions";
+import { submitKeepingValues } from "@/lib/submit-keeping-values";
 import { Button, type ButtonVariant } from "@/components/ui/button";
 import { FeedbackMessage } from "@/components/ui/banner";
 import type { FinanceActionState } from "./finance-actions";
@@ -13,30 +13,49 @@ const field =
 
 export type LateCandidate = { identity: string; name: string; suggested: boolean };
 
-const SUBMIT = { issue: "Create fees", waive: "Waive fee", add: "Add player" } as const;
-
-/** One-click "Scanned": records and approves this participant's MultiSport scan. */
-export function ScanButton({ matchId, playerId, guestId }: { matchId: number; playerId?: number; guestId?: number }) {
+/** A one-click match action ("Scanned", "Create fees now"). */
+function OneClick({
+  fields,
+  label,
+  variant = "ghost",
+}: {
+  fields: Record<string, string | number>;
+  label: string;
+  variant?: ButtonVariant;
+}) {
   const [state, action, pending] = useActionState(matchFinanceAction, INITIAL);
-  const router = useRouter();
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
   return (
     <form action={action} className="contents">
-      <input type="hidden" name="matchId" value={matchId} />
-      <input type="hidden" name="kind" value={guestId ? "guest-scan" : "player-scan"} />
-      {guestId ? <input type="hidden" name="guestId" value={guestId} /> : null}
-      {playerId ? <input type="hidden" name="playerId" value={playerId} /> : null}
-      <Button type="submit" size="sm" variant="ghost" pending={pending} pendingLabel="…" disabled={state.ok}>
-        Scanned
+      {Object.entries(fields).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      <Button type="submit" size="sm" variant={variant} pending={pending} pendingLabel="…" disabled={state.ok}>
+        {label}
       </Button>
       {state.message && !state.ok ? <FeedbackMessage ok={false} message={state.message} className="basis-full" /> : null}
     </form>
   );
 }
 
-/** A small button that opens the matching inline form; place it in a `flex-wrap` row. */
+/** Records and approves this participant's MultiSport scan. */
+export function ScanButton({ matchId, playerId, guestId }: { matchId: number; playerId?: number; guestId?: number }) {
+  return (
+    <OneClick
+      label="Scanned"
+      fields={
+        guestId
+          ? { matchId, kind: "guest-scan", guestId }
+          : { matchId, kind: "player-scan", playerId: playerId ?? "" }
+      }
+    />
+  );
+}
+
+export function CreateFeesButton({ matchId }: { matchId: number }) {
+  return <OneClick label="Create fees now" variant="primary" fields={{ matchId, kind: "issue", reviewed: "on" }} />;
+}
+
+/** "Waive" or "Add a late player": a button that opens a short inline form. Place it in a `flex-wrap` row. */
 export function MatchFinanceForm({
   matchId,
   kind,
@@ -46,7 +65,7 @@ export function MatchFinanceForm({
   variant = "ghost",
 }: {
   matchId: number;
-  kind: "issue" | "waive" | "add";
+  kind: "waive" | "add";
   label: string;
   identity?: string;
   candidates?: LateCandidate[];
@@ -54,10 +73,6 @@ export function MatchFinanceForm({
 }) {
   const [open, setOpen] = useState(false);
   const [state, action, pending] = useActionState(matchFinanceAction, INITIAL);
-  const router = useRouter();
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
   const suggested = candidates.filter((c) => c.suggested);
   const others = candidates.filter((c) => !c.suggested);
 
@@ -68,7 +83,7 @@ export function MatchFinanceForm({
       </Button>
       {open ? (
         <form
-          action={action}
+          onSubmit={submitKeepingValues(action)}
           className="w-full basis-full space-y-3 rounded-xl border border-black/10 bg-neutral-50 p-3 text-sm dark:border-white/10 dark:bg-neutral-950/50"
         >
           <input type="hidden" name="matchId" value={matchId} />
@@ -95,27 +110,18 @@ export function MatchFinanceForm({
               </select>
             </label>
           ) : null}
-          {kind === "waive" || kind === "add" ? (
-            <label className="block">
-              <span className="text-xs font-medium text-neutral-500">Reason</span>
-              <input
-                required
-                minLength={5}
-                maxLength={300}
-                name="reason"
-                className={field}
-                placeholder={kind === "waive" ? "e.g. injured in warm-up" : "e.g. joined after the lock"}
-              />
-            </label>
-          ) : (
-            <label className="flex items-start gap-2 text-xs">
-              <input required type="checkbox" name="reviewed" className="mt-0.5" />
-              The player list above is right.
-            </label>
-          )}
+          <label className="block">
+            <span className="text-xs font-medium text-neutral-500">Reason (optional)</span>
+            <input
+              maxLength={300}
+              name="reason"
+              className={field}
+              placeholder={kind === "waive" ? "e.g. injured in warm-up" : "e.g. joined after the lock"}
+            />
+          </label>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" size="sm" disabled={state.ok} pending={pending} pendingLabel="Saving…">
-              {SUBMIT[kind]}
+              {kind === "waive" ? "Waive fee" : "Add player"}
             </Button>
             <FeedbackMessage ok={state.ok} message={state.ok ? "Done." : state.message} />
           </div>
@@ -143,10 +149,6 @@ export function FacilityReviewForm({
 }) {
   const [state, action, pending] = useActionState(matchFinanceAction, INITIAL);
   const [key, setKey] = useState<string | null>(null);
-  const router = useRouter();
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
 
   return (
     <>
@@ -155,7 +157,7 @@ export function FacilityReviewForm({
       </Button>
       {key ? (
         <form
-          action={action}
+          onSubmit={submitKeepingValues(action)}
           className="w-full basis-full rounded-xl border border-black/10 bg-neutral-50 p-3 text-sm dark:border-white/10 dark:bg-neutral-950/50"
         >
           <input type="hidden" name="kind" value="facility-review" />
@@ -173,8 +175,8 @@ export function FacilityReviewForm({
               <input required name="bill" inputMode="decimal" defaultValue={(bill / 100).toFixed(2)} className={`${field} tabular-nums`} />
             </label>
             <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-neutral-500">Note</span>
-              <input required minLength={5} maxLength={300} name="reason" placeholder="Invoice number, or why it differs" className={field} />
+              <span className="text-xs font-medium text-neutral-500">Note (optional)</span>
+              <input maxLength={300} name="reason" placeholder="Invoice number, or why it differs" className={field} />
             </label>
             <label className="flex items-start gap-2 text-xs sm:col-span-2">
               <input type="checkbox" name="resolved" className="mt-0.5" />

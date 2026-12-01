@@ -169,10 +169,14 @@ async function Inbox({ source, all }: { source?: string; all: Due[] }) {
 }
 
 async function Matches({ matchParam }: { matchParam?: string }) {
-  const matches = await listPaymentMatches(20);
-  const selected = matchParam && /^\d+$/.test(matchParam) ? Number(matchParam) : (matches[0]?.id ?? null);
+  const requested = matchParam && /^\d+$/.test(matchParam) ? Number(matchParam) : null;
+  const [matches, requestedDues] = await Promise.all([
+    listPaymentMatches(20),
+    requested != null ? listMatchDues(requested) : Promise.resolve(null),
+  ]);
+  const selected = requested ?? matches[0]?.id ?? null;
   if (selected == null) return <p className="mt-6 text-sm text-neutral-500">No matches yet.</p>;
-  const b = bucketDues(await listMatchDues(selected), clubToday());
+  const b = bucketDues(requestedDues ?? (await listMatchDues(selected)), clubToday());
   const current = matches.find((m) => m.id === selected);
 
   return (

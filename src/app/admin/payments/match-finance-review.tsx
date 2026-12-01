@@ -4,7 +4,7 @@ import { listMatchDues } from "@/lib/dues";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { FinanceForm } from "./finance-form";
-import { FacilityReviewForm, MatchFinanceForm, ScanButton, type LateCandidate } from "./match-finance-form";
+import { CreateFeesButton, FacilityReviewForm, MatchFinanceForm, ScanButton, type LateCandidate } from "./match-finance-form";
 import { InboxSection } from "./inbox";
 import { Panel } from "./ui";
 
@@ -101,7 +101,7 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
           </p>
           {job.last_error || job.review_note ? <p className="mt-0.5 text-xs">{String(job.last_error || job.review_note)}</p> : null}
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <MatchFinanceForm matchId={matchId} kind="issue" label="Create fees now" variant="primary" />
+            <CreateFeesButton matchId={matchId} />
           </div>
         </Banner>
       ) : null}

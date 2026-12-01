@@ -27,9 +27,10 @@ export async function correctionAction(_previous: CorrectionState,form: FormData
     if ((kind === "receipt" || kind === "refund") && form.get("notActualTransfer") !== "on")
       throw new Error("Only reverse an incorrect record, not money that actually moved. Record a real refund separately.");
     const preview = correctionPreviewSchema.parse(JSON.parse(String(form.get("preview"))));
+    const typedReason = String(form.get("reason") ?? "").trim().slice(0,300);
     await applyPaymentCorrection(z.string().uuid().parse(form.get("operationKey")),kind,source,
       z.enum(["recover","fund","restore"]).parse(form.get("disposition")),
-      z.string().trim().min(5).max(300).parse(form.get("reason")),
+      typedReason.length >= 5 ? typedReason : "Corrected by admin",
       form.get("due") ? z.iso.date().parse(form.get("due")) : null,preview,
       session.user.name || session.user.id || "admin",amount);
     revalidatePath("/admin/payments");

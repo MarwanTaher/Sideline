@@ -249,6 +249,16 @@ test("facility review separates accepted scans and actual money, invalidates sta
   } finally { await db.close(); }
 });
 
+test("the venue check works before the match has a lock snapshot, using the season scan rate", async () => {
+  const db = await matchdayFinanceFixture();
+  try {
+    assert.deepEqual((await db.query("SELECT match_id FROM payment_match_snapshots")).rows,[]);
+    await db.exec("SELECT sideline_review_facility('venue',20,11,33500,false,'Venue bill checked',sideline_facility_basis(20),0,'admin')");
+    assert.deepEqual((await db.query("SELECT accepted_count,vendor_bill_minor,expected_minor FROM payment_facility_reviews")).rows,
+      [{ accepted_count: 11,vendor_bill_minor: 33500,expected_minor: 33500 }]);
+  } finally { await db.close(); }
+});
+
 test("an admin can record a player's scan for them, which lowers the venue cost once", async () => {
   const db = await matchdayFinanceFixture();
   try {

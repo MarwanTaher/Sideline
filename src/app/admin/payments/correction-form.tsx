@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { correctionAction, type CorrectionState } from "./correction-actions";
+import { submitKeepingValues } from "@/lib/submit-keeping-values";
 import { formatMinor } from "@/lib/format-money";
 import { Button } from "@/components/ui/button";
 import { FeedbackMessage } from "@/components/ui/banner";
@@ -51,7 +52,13 @@ export function CorrectionForm({
 
   return (
     <div className="text-sm">
-      <form action={action} onSubmit={() => setOperationKey(crypto.randomUUID())} className="grid gap-3 sm:grid-cols-2">
+      <form
+        onSubmit={(e) => {
+          setOperationKey(crypto.randomUUID());
+          submitKeepingValues(action)(e);
+        }}
+        className="grid gap-3 sm:grid-cols-2"
+      >
         <label className="block sm:col-span-2">
           <span className="text-xs font-medium text-neutral-500">What went wrong?</span>
           <select
@@ -93,7 +100,7 @@ export function CorrectionForm({
       </form>
 
       {preview ? (
-        <form action={action} className="mt-4 space-y-3 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-950/50">
+        <form onSubmit={submitKeepingValues(action)} className="mt-4 space-y-3 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-950/50">
           <input type="hidden" name="step" value="apply" />
           <input type="hidden" name="operationKey" value={operationKey ?? ""} />
           <input type="hidden" name="kind" value={kind} />
@@ -149,8 +156,8 @@ export function CorrectionForm({
           ) : null}
 
           <label className="block">
-            <span className="text-xs font-medium text-neutral-500">Reason</span>
-            <input name="reason" required minLength={5} maxLength={300} className={field} placeholder="e.g. scan wasn't accepted by the venue" />
+            <span className="text-xs font-medium text-neutral-500">Reason (optional)</span>
+            <input name="reason" maxLength={300} className={field} placeholder="e.g. scan wasn't accepted by the venue" />
           </label>
           <label className="flex items-start gap-2 text-xs">
             <input type="checkbox" name="reviewed" required checked={checked} onChange={(e) => setChecked(e.target.checked)} className="mt-0.5" />

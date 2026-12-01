@@ -24,6 +24,19 @@ export async function paymentReminderSettingsAction(_previous: FinanceActionStat
   }
 }
 const amount = z.coerce.number().int().safe();
+const DEFAULT_NOTE: Record<string, string> = {
+  receipt: "Payment received",
+  direct: "Paid to member",
+  allocate: "Matched to bills",
+  refund: "Credit refund",
+  opening: "Opening cash",
+  facility: "Venue payment",
+  checkpoint: "Balance check",
+  "bank-checkpoint": "Bank check",
+  reversal: "Entered by mistake",
+  unmatched: "Unmatched transfer",
+  "unmatched-refund": "Sent back",
+};
 const detailsSchema = z.object({
   key: z.string().uuid(),
   amount,
@@ -47,9 +60,11 @@ export async function financeAction(_previous: FinanceActionState, form: FormDat
     const raw = String(form.get("amount") ?? "").replace(",",".");
     const value = Number(raw);
     if (!/^-?\d+(?:[.,]\d{1,2})?$/.test(raw) || !Number.isFinite(value)) throw new Error("Enter an amount with at most two decimal places.");
+    const kind = String(form.get("kind") ?? "");
+    const typed = String(form.get("reference") ?? "").trim();
     const details = detailsSchema.parse({ key: form.get("operationKey"),amount: Math.round(value*100),
-      method: form.get("method"),reference: form.get("reference"),occurredAt: form.get("occurredAt") });
-    const kind = form.get("kind");
+      method: form.get("method"),reference: typed.length >= 3 ? typed : DEFAULT_NOTE[kind] ?? "Recorded by admin",
+      occurredAt: form.get("occurredAt") });
     if (kind === "receipt" || kind === "direct" || kind === "allocate") {
       await recordReceipt(billsSchema.parse(JSON.parse(String(form.get("items")))),details,actor,kind === "direct",
         kind === "allocate" ? z.string().min(1).max(100).parse(form.get("existingReceipt")) : null);
@@ -67,7 +82,7 @@ export async function financeAction(_previous: FinanceActionState, form: FormDat
             kind === "unmatched-refund" ? z.string().min(1).max(100).parse(form.get("existingReceipt")) : null]);
       } else if (kind === "refund") {
         await refundMember(seasonId,z.coerce.number().int().positive().parse(form.get("playerId")),details,
-          z.string().trim().min(3).max(300).parse(form.get("note")),actor);
+          String(form.get("note") ?? "").trim().slice(0,300) || "Credit refund",actor);
       } else if (kind === "checkpoint") {
         await sqlClient.query(`SELECT sideline_record_payment_checkpoint($1,$2,$3,$4,$5)`,
           [details.key,seasonId,details.amount,details.reference,actor]);

@@ -66,5 +66,6 @@ export async function matchdayFinanceFixture() {
   await applyPaymentMigration(db,"0051_payment_corrections_and_review.sql");
   await applyPaymentMigration(db,"0052_receipt_flag_and_extension_override.sql");
   await applyPaymentMigration(db,"0053_admin_scan_entry.sql");
+  await applyPaymentMigration(db,"0054_venue_check_without_snapshot.sql");
   return db;
 }

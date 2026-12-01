@@ -1,8 +1,7 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { clubToday } from "@/lib/dues-summary";
 import type {
   Invoice,
@@ -32,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Banner, FeedbackMessage } from "@/components/ui/banner";
 import { FinanceForm } from "@/app/admin/payments/finance-form";
+import { submitKeepingValues } from "@/lib/submit-keeping-values";
 
 const INITIAL: BillingActionState = { ok: false, message: "" };
 
@@ -41,15 +41,6 @@ const card =
   "mt-5 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900";
 const cardHeader =
   "flex flex-wrap items-center justify-between gap-2 border-b border-black/5 px-4 py-3 dark:border-white/10";
-
-function useRefreshOnSuccess(...states: BillingActionState[]) {
-  const router = useRouter();
-  // The action result object only changes when an action completes.
-  const success = states.find((s) => s.ok);
-  useEffect(() => {
-    if (success) router.refresh();
-  }, [success, router]);
-}
 
 export default function BillingAdmin({
   seasonId,
@@ -212,14 +203,13 @@ function Stat({ label, value, warn = false }: { label: string; value: string; wa
 
 function PublishDrafts({ seasonId, period, drafts }: { seasonId: number; period: string; drafts: Invoice[] }) {
   const [state, action, pending] = useActionState(publishDraftsAction, INITIAL);
-  useRefreshOnSuccess(state);
   const today = clubToday();
   const pastDue = drafts.some((d) => d.dueDate < today);
   const total = drafts.reduce((sum, d) => sum + d.totalMinor, 0);
 
   return (
     <form
-      action={action}
+      onSubmit={submitKeepingValues(action)}
       className="mt-5 rounded-2xl border border-sky-500/30 bg-sky-50 p-4 text-sm dark:bg-sky-950/30"
     >
       <input type="hidden" name="seasonId" value={seasonId} />
@@ -255,14 +245,13 @@ function PublishDrafts({ seasonId, period, drafts }: { seasonId: number; period:
 
 function PrepareBills({ seasonId, period, drafts, dueDay }: { seasonId: number; period: string; drafts: Invoice[]; dueDay: number }) {
   const [state, action, pending] = useActionState(generateInvoicesAction, INITIAL);
-  useRefreshOnSuccess(state);
   const today = clubToday();
   const suggestion = new Date(`${today}T12:00:00Z`);
   suggestion.setUTCDate(suggestion.getUTCDate() + 7);
   const original = drafts[0]?.dueDate ?? `${period}-${String(dueDay).padStart(2, "0")}`;
 
   return (
-    <form action={action} className="mb-3 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-800/50">
+    <form onSubmit={submitKeepingValues(action)} className="mb-3 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-800/50">
       <input type="hidden" name="seasonId" value={seasonId} />
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <label className="block">
@@ -294,7 +283,6 @@ function InvoiceRow({ invoice }: { invoice: Invoice }) {
   const [daysState, daysAction, daysPending] = useActionState(setPlayingDaysAction, INITIAL);
   const [delState, delAction, delPending] = useActionState(deleteInvoiceAction, INITIAL);
   const [hideState, hideAction, hidePending] = useActionState(setInvoiceHiddenAction, INITIAL);
-  useRefreshOnSuccess(daysState, delState, hideState);
   const [editing, setEditing] = useState(false);
   const hidden = invoice.hiddenAt != null;
   const status = invoice.isDraft ? (
@@ -349,7 +337,7 @@ function InvoiceRow({ invoice }: { invoice: Invoice }) {
 
       {editing ? (
         <div className="flex basis-full flex-wrap items-end gap-2 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-800/50">
-          <form action={daysAction} className="flex items-end gap-2">
+          <form onSubmit={submitKeepingValues(daysAction)} className="flex items-end gap-2">
             <input type="hidden" name="invoiceId" value={invoice.id} />
             <label>
               <span className="block text-xs font-medium text-neutral-500">Sundays</span>
@@ -411,7 +399,6 @@ function OutstandingInvoiceRow({ invoice }: { invoice: Invoice }) {
 
 function ScanRow({ scan }: { scan: MultisportScan }) {
   const [state, formAction, pending] = useActionState(reviewScanAction, INITIAL);
-  useRefreshOnSuccess(state);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
       <div className="min-w-0 flex-1">
@@ -441,11 +428,10 @@ function ScanRow({ scan }: { scan: MultisportScan }) {
 
 export function RatesForm({ seasonId, rates }: { seasonId: number; rates: SeasonRates }) {
   const [state, formAction, pending] = useActionState(saveRatesAction, INITIAL);
-  useRefreshOnSuccess(state);
   const pln = (minor: number) => (minor / 100).toFixed(2);
 
   return (
-    <form action={formAction} className="grid gap-3 sm:grid-cols-3">
+    <form onSubmit={submitKeepingValues(formAction)} className="grid gap-3 sm:grid-cols-3">
       <input type="hidden" name="seasonId" value={seasonId} />
       <Field name="dayRate" label="Pitch per Sunday (PLN)" defaultValue={pln(rates.dayRateMinor)} />
       <Field name="guestRate" label="Non-core player (PLN)" defaultValue={pln(rates.guestRateMinor)} />
@@ -489,10 +475,9 @@ function Field({ name, label, defaultValue, type = "text" }: { name: string; lab
 
 export function PaymentDetailsForm({ seasonId, details }: { seasonId: number; details: SeasonPaymentDetails }) {
   const [state, formAction, pending] = useActionState(savePaymentDetailsAction, INITIAL);
-  useRefreshOnSuccess(state);
 
   return (
-    <form action={formAction} className="grid gap-3 sm:grid-cols-2">
+    <form onSubmit={submitKeepingValues(formAction)} className="grid gap-3 sm:grid-cols-2">
       <input type="hidden" name="seasonId" value={seasonId} />
       <label className="block">
         <span className="text-xs font-medium text-neutral-500">Recipient name</span>

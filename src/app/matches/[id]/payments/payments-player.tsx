@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useActionState } from "react";
-import { useRouter } from "next/navigation";
+import { useActionState } from "react";
 import { playerSetAllPaidAction, type PaymentActionState } from "./actions";
 import type { PlayerPaymentMatch } from "@/lib/payments";
 import { formatAmount } from "@/lib/currency";
@@ -12,11 +11,7 @@ import { CopyButton, CopyField } from "@/components/ui/copy-field";
 const INITIAL: PaymentActionState = { ok: false, message: "" };
 
 function MatchCard({ m, showHeader }: { m: PlayerPaymentMatch; showHeader: boolean }) {
-  const router = useRouter();
   const [state, action, pending] = useActionState(playerSetAllPaidAction, INITIAL);
-  useEffect(() => {
-    if (state.ok) router.refresh();
-  }, [state, router]);
 
   const heads = (m.inRoster ? 1 : 0) + m.guests.length;
   const paidHeads = (m.inRoster && m.paid ? 1 : 0) + m.guests.filter((g) => g.paid).length;
