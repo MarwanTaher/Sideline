@@ -75,6 +75,46 @@ test("waivers and late extras require reviewed explanations and retain original 
   } finally { await db.close(); }
 });
 
+test("places beyond the standard extras replace absent core players automatically, first OUT with first joiner", async () => {
+  const db = await matchdayFinanceFixture();
+  try {
+    await db.exec(`ALTER TABLE match_availability DISABLE TRIGGER financial_attendance_lock;
+      INSERT INTO players VALUES(3,'Fictional absent core'),(4,'Fictional late joiner');
+      INSERT INTO season_subscriptions(season_id,player_id,status) VALUES(1,3,'active');
+      UPDATE match_availability SET updated_at=now()-interval '3 days' WHERE player_id=2;
+      INSERT INTO match_availability VALUES(20,3,'out',now()-interval '4 days'),(20,4,'in',now()-interval '1 day');
+      ALTER TABLE match_availability ENABLE TRIGGER financial_attendance_lock;
+      UPDATE matches SET max_players=16 WHERE id=20;
+      SELECT sideline_capture_payment_match(20);`);
+    assert.deepEqual((await db.query("SELECT identity,role,beneficiary_id FROM payment_participants WHERE role<>'core' ORDER BY identity")).rows,
+      [{ identity: "g:1",role: "extra",beneficiary_id: null },
+        { identity: "p:2",role: "replacement",beneficiary_id: 3 },
+        { identity: "p:4",role: "extra",beneficiary_id: null }]);
+  } finally { await db.close(); }
+});
+
+test("admins can change who replaces whom until the fee is paid; a scanned replacement pays 21 and the core gets 36", async () => {
+  const db = await matchdayFinanceFixture();
+  try {
+    await db.exec(`INSERT INTO players VALUES(3,'Fictional absent core');
+      INSERT INTO season_subscriptions(season_id,player_id,status) VALUES(1,3,'active');
+      SELECT sideline_capture_payment_match(20);
+      SELECT sideline_process_payment_billing(20,'admin',true);`);
+    await assert.rejects(db.exec("SELECT sideline_set_replacement(20,'p:2',1,'admin')"),/played this match/);
+    await db.exec("SELECT sideline_set_replacement(20,'p:2',3,'admin')");
+    assert.deepEqual((await db.query("SELECT kind,owed_to_player_id FROM guest_charges WHERE player_id=2")).rows,[{ kind: "replacement",owed_to_player_id: 3 }]);
+    await assert.rejects(db.exec("SELECT sideline_set_replacement(20,'g:1',3,'admin')"),/already replaces/);
+    await db.exec(`INSERT INTO multisport_scans(match_id,player_id,status,credit_minor) VALUES(20,2,'pending',1500);
+      SELECT sideline_review_payment_scan(1,true,'admin');`);
+    const fee = (await db.query<{ key: string; amount: number }>("SELECT due_key AS key,amount_minor AS amount FROM dues WHERE source='replacement'")).rows[0];
+    assert.equal(fee.amount,2100);
+    await db.query("SELECT sideline_record_receipt('r',$1::jsonb,2100,'PLN','bank','fictional ref','2026-12-07 12:00Z','admin')",
+      [JSON.stringify([{ key: fee.key,amount: 2100,currency: "PLN" }])]);
+    assert.deepEqual((await db.query("SELECT player_id,credit_minor FROM season_credits")).rows,[{ player_id: 3,credit_minor: 3600 }]);
+    await assert.rejects(db.exec("SELECT sideline_set_replacement(20,'p:2',NULL,'admin')"),/already paid/);
+  } finally { await db.close(); }
+});
+
 test("four Sundays reconcile to 602 cash, 600 member liabilities and 2 free PLN", async () => {
   const db = await matchdayFinanceFixture();
   try {

@@ -130,6 +130,11 @@ backup, write-freeze and opening-review safeguards.
   falls back to the season scan rate. Payment notes and reasons are optional
   (sensible defaults are stored), forms keep typed values after saving or an
   error, and saves no longer trigger a second full page refresh.
+- Follow-up 0055: seat swaps are turned off. Under the new rules, replacements
+  are paired automatically at the lock (places beyond the standard extras go to
+  core players who marked OUT, first OUT with first joiner), and admins can
+  change the pairing until that fee is paid or sent. Non-core players can report
+  scans from Season and Payments. The season's new rules start Sun 13 Dec 2026.
 
 Do not mark all release acceptance checks complete:
 

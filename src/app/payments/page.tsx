@@ -94,10 +94,10 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
         ) : null}
       </section>
 
+      <PlayerScanReporter playerId={pid} matchId={matchFilter} />
+
       {toPay.length ? <Section title="To pay">{toPay}</Section> : null}
       {waiting.length ? <Section title="Sent">{waiting}</Section> : null}
-
-      <PlayerScanReporter playerId={pid} matchId={matchFilter} />
 
       {b.history.length > 0 ? (
         <details className="group mt-6 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900">

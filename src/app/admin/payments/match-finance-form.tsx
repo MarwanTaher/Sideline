@@ -55,6 +55,57 @@ export function CreateFeesButton({ matchId }: { matchId: number }) {
   return <OneClick label="Create fees now" variant="primary" fields={{ matchId, kind: "issue", reviewed: "on" }} />;
 }
 
+export type CoreOption = { id: number; name: string; absent: boolean };
+
+/** Choose which absent core player this non-core player replaced (or none). Saves on change. */
+export function ReplacementSelect({
+  matchId,
+  identity,
+  current,
+  options,
+}: {
+  matchId: number;
+  identity: string;
+  current: number | null;
+  options: CoreOption[];
+}) {
+  const [state, action, pending] = useActionState(matchFinanceAction, INITIAL);
+  const absent = options.filter((o) => o.absent);
+  const others = options.filter((o) => !o.absent);
+  return (
+    <form action={action} className="contents">
+      <input type="hidden" name="matchId" value={matchId} />
+      <input type="hidden" name="kind" value="replace" />
+      <input type="hidden" name="identity" value={identity} />
+      <select
+        name="beneficiary"
+        aria-label="Replaces"
+        defaultValue={current ?? ""}
+        disabled={pending}
+        onChange={(e) => e.currentTarget.form?.requestSubmit()}
+        className="h-[30px] max-w-[11rem] rounded-lg border border-black/10 bg-white px-2 text-xs dark:border-white/15 dark:bg-neutral-900"
+      >
+        <option value="">Extra (no one)</option>
+        {absent.length ? (
+          <optgroup label="Marked OUT">
+            {absent.map((o) => (
+              <option key={o.id} value={o.id}>Replaces {o.name}</option>
+            ))}
+          </optgroup>
+        ) : null}
+        {others.length ? (
+          <optgroup label="Other core">
+            {others.map((o) => (
+              <option key={o.id} value={o.id}>Replaces {o.name}</option>
+            ))}
+          </optgroup>
+        ) : null}
+      </select>
+      {state.message && !state.ok ? <FeedbackMessage ok={false} message={state.message} className="basis-full" /> : null}
+    </form>
+  );
+}
+
 /** "Waive" or "Add a late player": a button that opens a short inline form. Place it in a `flex-wrap` row. */
 export function MatchFinanceForm({
   matchId,

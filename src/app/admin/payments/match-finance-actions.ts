@@ -30,6 +30,11 @@ export async function matchFinanceAction(_previous: FinanceActionState, form: Fo
     } else if (kind === "player-scan") {
       await sqlClient.query("SELECT sideline_report_player_payment_scan($1,$2,$3)",
         [matchId,z.coerce.number().int().positive().parse(form.get("playerId")),actor]);
+    } else if (kind === "replace") {
+      const beneficiary = String(form.get("beneficiary") ?? "");
+      await sqlClient.query("SELECT sideline_set_replacement($1,$2,$3,$4)",[
+        matchId,z.string().regex(/^[pg]:[1-9]\d*$/).parse(form.get("identity")),
+        beneficiary === "" ? null : z.coerce.number().int().positive().parse(beneficiary),actor]);
     } else if (kind === "facility-review") {
       const raw = String(form.get("bill") ?? "");
       if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw)) throw new Error("Enter the actual vendor bill with at most two decimal places.");

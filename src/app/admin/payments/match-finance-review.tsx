@@ -4,7 +4,15 @@ import { listMatchDues } from "@/lib/dues";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { FinanceForm } from "./finance-form";
-import { CreateFeesButton, FacilityReviewForm, MatchFinanceForm, ScanButton, type LateCandidate } from "./match-finance-form";
+import {
+  CreateFeesButton,
+  FacilityReviewForm,
+  MatchFinanceForm,
+  ReplacementSelect,
+  ScanButton,
+  type CoreOption,
+  type LateCandidate,
+} from "./match-finance-form";
 import { InboxSection } from "./inbox";
 import { Panel } from "./ui";
 
@@ -21,7 +29,7 @@ function FeeStatus({ role, waived, status }: { role: string; waived: boolean; st
 
 /** Admin view of one season match: who owes what, and what the venue costs. */
 export async function MatchFinanceReview({ matchId, seasonId }: { matchId: number; seasonId: number }) {
-  const [jobs, participants, commitments, dues, scans, reviews, candidates] = await Promise.all([
+  const [jobs, participants, commitments, dues, scans, reviews, candidates, coreOptions] = await Promise.all([
     sqlClient.query(
       `SELECT j.status,j.last_error,s.review_note FROM payment_billing_jobs j
        LEFT JOIN payment_match_snapshots s ON s.match_id=j.match_id WHERE j.match_id=$1`,
@@ -72,6 +80,15 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
        ORDER BY 3 DESC,2`,
       [matchId],
     ),
+    sqlClient.query(
+      `SELECT p.id,p.name,
+         EXISTS(SELECT 1 FROM match_availability a WHERE a.match_id=$1 AND a.player_id=p.id AND a.status='out') AS absent
+       FROM payment_match_snapshots s CROSS JOIN LATERAL jsonb_array_elements_text(s.rules->'core_ids') c(id)
+       JOIN players p ON p.id=c.id::integer
+       WHERE s.match_id=$1 AND NOT EXISTS(SELECT 1 FROM payment_participants pp WHERE pp.match_id=$1 AND pp.player_id=p.id)
+       ORDER BY 3 DESC,p.name`,
+      [matchId],
+    ),
   ]);
 
   const job = jobs[0];
@@ -91,6 +108,7 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
     name: String(c.name),
     suggested: Boolean(c.suggested),
   }));
+  const cores: CoreOption[] = coreOptions.map((c) => ({ id: Number(c.id), name: String(c.name), absent: Boolean(c.absent) }));
 
   return (
     <>
@@ -124,6 +142,7 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
               const scanOff = Number(p.scan_credit_minor ?? 0);
               const amount = Number(p.payable ?? p.fee_minor);
               const unpaidFee = role !== "core" && !waived && p.fee_status !== "confirmed";
+              const reassignable = role !== "core" && !waived && (p.fee_status == null || p.fee_status === "open");
               return (
                 <li key={String(p.identity)} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
                   <div className="min-w-0 flex-1">
@@ -141,6 +160,19 @@ export async function MatchFinanceReview({ matchId, seasonId }: { matchId: numbe
                   </div>
                   {role !== "core" ? (
                     <span className={`font-semibold tabular-nums ${waived ? "text-neutral-400 line-through" : ""}`}>{formatMinor(amount)}</span>
+                  ) : null}
+                  {reassignable ? (
+                    <ReplacementSelect
+                      key={`${p.identity}:${p.beneficiary_id ?? ""}`}
+                      matchId={matchId}
+                      identity={String(p.identity)}
+                      current={p.beneficiary_id == null ? null : Number(p.beneficiary_id)}
+                      options={
+                        p.beneficiary_id != null && !cores.some((c) => c.id === Number(p.beneficiary_id))
+                          ? [...cores, { id: Number(p.beneficiary_id), name: String(p.beneficiary_name ?? "core player"), absent: true }]
+                          : cores
+                      }
+                    />
                   ) : null}
                   {p.scanned ? (
                     <Badge tone="success">Scanned</Badge>

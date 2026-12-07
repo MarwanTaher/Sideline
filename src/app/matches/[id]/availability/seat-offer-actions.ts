@@ -24,6 +24,12 @@ export interface SeatOfferActionState {
 const idSchema = z.coerce.number().int().positive();
 
 const FAILED = "Something went wrong. Please try again.";
+/** Core players now mark themselves OUT instead; withdraw/cancel stay available to tidy up old offers. */
+const SEAT_SWAP_ENABLED = false;
+const SWAP_OFF: SeatOfferActionState = {
+  ok: false,
+  message: "Seat swaps are turned off. Mark yourself OUT and the place opens to other players.",
+};
 
 async function requirePlayer(): Promise<number | null> {
   const session = await auth();
@@ -61,6 +67,7 @@ export async function postSeatOfferAction(
   _prev: SeatOfferActionState,
   formData: FormData,
 ): Promise<SeatOfferActionState> {
+  if (!SEAT_SWAP_ENABLED) return SWAP_OFF;
   try {
     const playerId = await requirePlayer();
     if (playerId == null) return { ok: false, message: "Sign in as a player." };
@@ -116,6 +123,7 @@ export async function requestSeatAction(
   _prev: SeatOfferActionState,
   formData: FormData,
 ): Promise<SeatOfferActionState> {
+  if (!SEAT_SWAP_ENABLED) return SWAP_OFF;
   try {
     const playerId = await requirePlayer();
     if (playerId == null) return { ok: false, message: "Sign in as a player." };
@@ -171,6 +179,7 @@ export async function approveSeatRequestAction(
   _prev: SeatOfferActionState,
   formData: FormData,
 ): Promise<SeatOfferActionState> {
+  if (!SEAT_SWAP_ENABLED) return SWAP_OFF;
   try {
     const playerId = await requirePlayer();
     if (playerId == null) return { ok: false, message: "Sign in as a player." };

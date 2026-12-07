@@ -18,9 +18,14 @@ export async function PlayerScanReporter({ playerId, matchId }: { playerId: numb
   if (!matches.length) return null;
   const seasons = [...new Set(matches.map((m) => Number(m.season_id)))];
   const unreported = matches.filter((m) => !scans.some((s) => s.matchId === Number(m.id))).length;
+  // Open by default while the latest match is unreported, so nobody has to hunt for it.
+  const latestUnreported = !scans.some((s) => s.matchId === Number(matches[0].id));
 
   return (
-    <details className="group mt-6 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900">
+    <details
+      open={latestUnreported}
+      className="group mt-6 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900"
+    >
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
         <span>
           <span className="block text-sm font-semibold">MultiSport</span>

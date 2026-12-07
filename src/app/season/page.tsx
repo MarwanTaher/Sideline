@@ -13,7 +13,6 @@ import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/section-icon";
 import { listPlayerScans } from "@/lib/multisport";
 import { getFundBalance } from "@/lib/season-fund";
-import { newRulesSql } from "@/lib/season-fund-sql";
 import { formatMinor } from "@/lib/format-money";
 import { SubNav } from "@/components/ui/sub-nav";
 import { SectionRail } from "@/components/ui/section-rail";
@@ -100,21 +99,18 @@ export default async function SeasonPage({
     await Promise.all([
       activeTab === "overview" ? listSubscribers(season.id) : Promise.resolve([]),
       activeTab === "multisport" && pid != null ? listPlayerScans(pid) : Promise.resolve([]),
-      // Core players can report every match; non-core players only matches
-      // under the new rules, where a scan comes off that session's fee (P2.2).
+      // Everyone who played a season match can report a scan for it.
       activeTab === "multisport" && pid != null
         ? (sqlClient.query(
             `SELECT m.id, m.played_on
                FROM matches m
-               JOIN seasons s ON s.id = m.season_id
                JOIN match_availability ma
                  ON ma.match_id = m.id AND ma.player_id = $1 AND ma.status = 'in'
               WHERE m.season_id = $2
                 AND (m.kickoff_at IS NULL OR m.kickoff_at <= NOW())
-                AND ($3::boolean OR ${newRulesSql()})
               ORDER BY m.played_on DESC
               LIMIT 12`,
-            [pid, season.id, isSubscriber],
+            [pid, season.id],
           ) as unknown as Promise<Array<{ id: number; played_on: string }>>)
         : Promise.resolve([]),
       activeTab === "fund"
@@ -202,8 +198,7 @@ export default async function SeasonPage({
               />
             ) : (
               <p className="text-sm text-neutral-500">
-                MultiSport credits apply to the core group, and to non-core players from the
-                date the new season rules start (the scan comes off that session&apos;s fee).
+                Once you&apos;ve played a season match you can report a MultiSport scan here.
               </p>
             )}
           </div>

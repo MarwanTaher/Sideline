@@ -85,8 +85,9 @@ multi-group platform work from the tip of `ai_dev`. Its reviewed migration order
 [0050](drizzle/0050_payment_matchday_flow.sql),
 [0051](drizzle/0051_payment_corrections_and_review.sql),
 [0052](drizzle/0052_receipt_flag_and_extension_override.sql),
-[0053](drizzle/0053_admin_scan_entry.sql), then
-[0054](drizzle/0054_venue_check_without_snapshot.sql).
+[0053](drizzle/0053_admin_scan_entry.sql),
+[0054](drizzle/0054_venue_check_without_snapshot.sql), then
+[0055](drizzle/0055_automatic_replacements.sql).
 Numbers 0040-0047 are reserved for the separate platform branch, not missing
 dependencies. These migrations target the single-group schema, not the unfinished
 multi-group schema.
@@ -263,7 +264,8 @@ Late-created matches inside the lock are flagged for admin attendance review.
 
 The winter defaults are Sunday 21:00 Warsaw, 18 total places, existing 14 core
 subscribers auto-IN, and public signup/waitlist opening Friday 15:00. Core players
-can go OUT earlier. All player changes, including season seat swaps, close
+can go OUT earlier; seat swaps are turned off, and non-core players who fill freed
+places are paired with the absent core players at the lock. All player changes close
 24 elapsed hours before kickoff. Admin attendance overrides remain possible;
 automated bookings still enforce capacity.
 
